@@ -7,7 +7,7 @@ import * as M from './media.js';
 import * as S from './store.js';
 import * as T from './trends.js';
 
-const VERSION = '1.1.2';
+const VERSION = '1.1.3';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -386,6 +386,12 @@ const SCREENS = {
     };
     paint();
     let running = false, stopped = false, n = 0;
+    const preview = (frame, p) => {
+      if (!frame || n++ % 3) return;
+      if (peek.width !== frame.width) { peek.width = frame.width; peek.height = frame.height; }
+      px.setTransform(1, 0, 0, 1, 0, 0); px.drawImage(frame, 0, 0);
+      if (p) { px.scale(peek.height, peek.height); drawOverlay(px, { frame: { p }, view, hand: prefs.hand, skeleton: true }); }
+    };
     leave = () => { stopped = true; };
     const run = async () => {
       running = true; stopped = false; btn.textContent = 'Stop'; peek.style.display = 'block';
@@ -396,9 +402,17 @@ const SCREENS = {
         if (r.state.startsWith('Done')) continue;
         try {
           r.state = 'Finding swings'; paint();
-          const scan = r.scan || await M.scanClip(r.file, { stopped: halt, step: (f) => { r.state = `Finding swings ${Math.round(f * 100)}%`; $('#list li:nth-child(' + (r.k + 1) + ') .mute').textContent = r.state; } });
+          const scan = r.scan || await M.scanClip(r.file, { stopped: halt, step: (f, text, frame, p) => {
+            r.state = `Finding swings ${Math.round(f * 100)}%`; $('#list li:nth-child(' + (r.k + 1) + ') .mute').textContent = r.state; preview(frame, p);
+          } });
           r.scan = scan;
-          if (!scan.swings.length) { r.state = 'No full swing found'; r.skipped = ['Check the whole swing is in view, with a moment of stillness before it.']; paint(); continue; }
+          if (!scan.swings.length) {
+            r.state = 'No full swing found';
+            r.skipped = [scan.coverage < 0.5
+              ? `You were only found in ${Math.round(scan.coverage * 100)}% of this video. Backlighting, being small in the frame or someone else in view can cause this.`
+              : 'You were tracked, but no complete swing from a still setup to the finish was found. If the swing is there, open this video on its own and drag the ends to it.'];
+            paint(); continue;
+          }
           const videoId = newId();
           let kept = false;
           for (let w = 0; w < scan.swings.length; w++) {
@@ -407,10 +421,7 @@ const SCREENS = {
             const res = await M.analyzeClip(r.file, { view, hand: prefs.hand, heightIn: prefs.heightIn, range: [win.start, win.end], scan, stopped: halt, step: (f, text, frame, p) => {
               const el = $('#list li:nth-child(' + (r.k + 1) + ') .mute'); if (el) el.textContent = `${label}: ${text.toLowerCase()} ${Math.round(f * 100)}%`;
               $('#all i').style.width = `${((rows.indexOf(r) + (w + f) / scan.swings.length) / rows.length) * 100}%`;
-              if (!frame || n++ % 3) return;
-              if (peek.width !== frame.width) { peek.width = frame.width; peek.height = frame.height; }
-              px.setTransform(1, 0, 0, 1, 0, 0); px.drawImage(frame, 0, 0);
-              if (p) { px.scale(peek.height, peek.height); drawOverlay(px, { frame: { p }, view, hand: prefs.hand, skeleton: true }); }
+              preview(frame, p);
             } });
             if (!res.ok) { r.skipped.push(`${label}: ${res.problems.find((q) => q.blocking)?.title || 'couldn’t be analyzed'}.`); continue; }
             // Order swings by when they happened in the video, so the history reads the right way round.

@@ -200,3 +200,18 @@ test('small and poorly tracked: refused', () => {
   assert.equal(r.ok, false);
   assert.ok(r.problems.some((p) => p.code === 'tooFar'));
 });
+
+test('teeing up and standing around in the clip don’t hide the swing', () => {
+  const { frames } = simulate({ view: 'dtl', fps: 60, lead: 6, tail: 4, noise: 0.001 });
+  // Before the swing: standing with arms hanging, then bent down at the tee with hands at the ground. After: walking off.
+  const edited = frames.map((f) => {
+    const t = f.t - 6, dy = t < -3.5 ? 0.035 : t < -1.2 ? 0.13 : t < -0.6 ? 0 : t > 2.6 ? 0.035 : 0;
+    return dy ? { ...f, p: f.p.map((q, j) => ([5, 6, 7, 8].includes(j) ? [q[0], q[1] + dy, q[2]] : q)) } : f;
+  });
+  for (const step of [4, 8]) assert.equal(E.findSwings(edited.filter((_, i) => i % step === 0)).length, 1, `every ${step} frames`);
+});
+test('a long range clip with one swing in it', () => {
+  const { frames } = simulate({ view: 'face', fps: 30, lead: 25, tail: 12 });
+  const coarse = frames.filter((_, i) => i % 4 === 0); // about 8 a second, like the first look on a long clip
+  assert.equal(E.findSwings(coarse).length, 1);
+});

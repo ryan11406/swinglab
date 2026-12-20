@@ -158,8 +158,14 @@ export function handHeights(frames, L = legLength(frames)) {
  */
 export function locateSwings(frames, L = legLength(frames)) {
   if (frames.length < 8 || !L) return [];
+  // No smoothing here: in a quick first look, impact can be a single low sample.
   const h = handHeights(frames, L), t = frames.map((f) => f.t);
-  const lo = quantile(h, 0.05), hi = quantile(h, 0.96);
+  // The highest the hands get, ignoring the single highest sample in case it's a glitch. Not a share of the frames:
+  // in a long range clip the swing is only a small part of it.
+  const hi = [...h].sort((x, y) => y - x)[1];
+  // Lowest working height. Teeing up a ball or standing with arms hanging puts the hands far below address,
+  // so don't let those set the bar: address and impact sit about 1.1 to 1.2 leg-lengths below the highest point.
+  const lo = Math.max(quantile(h, 0.05), hi - 1.3);
   if (hi - lo < 0.42 || hi < -0.15) return [];
   // A high finish can sit well above the top of the backswing, so cap the span the thresholds are drawn from.
   const span = Math.min(hi - lo, 0.95), highAt = lo + 0.66 * span, lowAt = lo + 0.42 * span;
