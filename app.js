@@ -7,7 +7,7 @@ import * as M from './media.js';
 import * as S from './store.js';
 import * as T from './trends.js';
 
-const VERSION = '1.1.1';
+const VERSION = '1.1.2';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -473,7 +473,9 @@ const SCREENS = {
     if (!s) return go('home', {}, { keep: false });
     swingNow = s;
     const pr = s.priorities.map((p) => [checkById[p], s.results.find((r) => r.id === p)]), t = s.tempo, notes = s.problems;
-    app.innerHTML = `<div class="bar"><button data-go="home">${icon('back')}Home</button><strong>${VIEW[s.view]}</strong><button id="del" class="danger" aria-label="Delete this swing">${icon('trash')}</button></div>
+    // A swing from a session goes back to that session's report, not home.
+    const up = s.batch ? `<button data-go="session" data-arg='${JSON.stringify({ batch: s.batch })}'>${icon('back')}Session</button>` : `<button data-go="home">${icon('back')}Home</button>`;
+    app.innerHTML = `<div class="bar">${up}<strong>${VIEW[s.view]}</strong><button id="del" class="danger" aria-label="Delete this swing">${icon('trash')}</button></div>
       <h1>${pr.length ? (pr.length === 1 ? 'One thing to work on' : `${['', '', 'Two', 'Three'][pr.length]} things to work on`) : 'Nothing stands out'}</h1>
       <p class="mute" style="margin-top:6px">${when(s.date)}</p>
       ${pr.length ? `<ol class="prio" style="margin-top:18px">${pr.map(([c, r], i) => `<li><button class="head" data-check="${c.id}"><span class="n">${i + 1}</span><span class="name">${c.label}</span><span class="v t-${r.status}">${formatValue(c, r.value)}</span><span class="where">${E.POSITION_NAMES[c.position]}, target ${formatRange(c)}</span></button>${gauge(c, r)}<p>${verdict(c, r)}</p><button class="text" data-check="${c.id}">How to fix it</button></li>`).join('')}</ol>`
@@ -486,7 +488,7 @@ const SCREENS = {
       ${notes.length ? `<h2>About this video</h2>${notes.map((p) => `<div class="note">${mark('work')}<div><strong>${p.title}</strong><span>${p.text}</span></div></div>`).join('')}` : ''}
       <p class="mute small" style="margin-top:28px">Filmed at ${s.realFps} frames a second${s.timing.slow > 1 ? ', from a slo-mo clip' : ''}. SwingLab follows your body, not the club or ball, so it can’t tell you about clubface, club path or ball flight.</p>`;
     const del = $('#del'); let sure = false;
-    del.addEventListener('click', async () => { if (!sure) { sure = true; del.textContent = 'Delete?'; setTimeout(() => { sure = false; if (del.isConnected) del.innerHTML = icon('trash'); }, 3000); return; } await S.deleteSwing(id); toast('Swing deleted'); go('home', {}, { keep: false }); });
+    del.addEventListener('click', async () => { if (!sure) { sure = true; del.textContent = 'Delete?'; setTimeout(() => { sure = false; if (del.isConnected) del.innerHTML = icon('trash'); }, 3000); return; } await S.deleteSwing(id); toast('Swing deleted'); go(s.batch ? 'session' : 'home', s.batch ? { batch: s.batch } : {}, { keep: false }); });
     $$('.strip button').forEach((b) => b.addEventListener('click', () => go('timeline', { id, position: b.dataset.pos })));
     if (fresh) trail = [];
   },
