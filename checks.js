@@ -1,0 +1,386 @@
+// What SwingLab measures, the range it compares with, and what it says about it.
+//
+// range   inside is good
+// margin  how far outside still counts as "needs work"; beyond it is an issue
+// cap     the most confidence this check can earn on perfect video
+// weight  how much it matters when ranking the top three
+// family  checks that describe the same fault share one, so a fault is listed once
+// source  'tour': built from published tour data, widened for camera error
+//         'guide': a common coaching guideline, because no published range was found
+//
+// Distances are inches. Face-on: positive is toward the target. Down the line: positive is toward the ball.
+
+const DRILLS = {
+  mirror: ['Mirror setup', 'Set up facing a mirror and match the position shown on the guide. Hold it for five seconds, step away, then repeat ten times.'],
+  stanceClub: ['Feet under shoulders', 'Lay a club across your shoulders and let it point down to your feet. For an iron, your heels sit just under the ends of your shoulders. For a driver, go a little wider.'],
+  wallHead: ['Head on the wall', 'Without a club, rest your forehead lightly on a wall in your golf posture. Make slow backswing and downswing turns without your head rolling along the wall.'],
+  stickHip: ['Stick outside the trail hip', 'Push an alignment stick into the ground just outside your trail hip. Make backswings that turn the hip without bumping the stick.'],
+  trailInside: ['Pressure inside the trail foot', 'Put a ball under the outside edge of your trail foot and swing. It stops you rolling to the outside, so you turn instead of slide.'],
+  leadArmOnly: ['Lead arm only', 'Hold a short iron in your lead hand and make slow half swings. Let the arm swing long, without tugging or bending it.'],
+  towelChest: ['Towel across the chest', 'Hold a towel under both armpits and hit half shots. Keeping it in place makes your arms and chest turn together.'],
+  clubShoulders: ['Club across the shoulders', 'Cross your arms over a club on your chest. Turn back until the lead end of the club points at or beyond the ball.'],
+  clubShouldersDown: ['Point the club at the ball', 'Cross your arms over a club on your chest in your golf posture. As you turn back, point the lead end down at the ball, not out level.'],
+  stepThrough: ['Step drill', 'Start with your feet together. As the club nears the top, step your lead foot toward the target, then swing through.'],
+  bump: ['Bump, then turn', 'Put an alignment stick just outside your lead hip. Start down by touching it with your hip, then turn your hips away behind you.'],
+  feetTogether: ['Feet together', 'Hit half shots with your feet touching. If you slide or lunge, you’ll lose your balance straight away.'],
+  headBack: ['Look at the back of the ball', 'Pick a dimple on the back of the ball and keep your eyes on that spot until it has gone. Start with half shots.'],
+  pumpDrill: ['Pump drill', 'From the top, lower your hands to waist height and go back up, twice. On the third, swing through. Feel your lower body start each one.'],
+  openImpact: ['Impact rehearsal', 'From your setup, move slowly into impact: hips turned toward the target, chest over the ball, hands ahead. Hold for three seconds, then hit a soft shot into that shape.'],
+  bothArms: ['Nine to three', 'Swing from lead arm level to trail arm level at half speed. Finish with both arms long and the club pointing at the target.'],
+  holdFinish: ['Hold the finish', 'Swing and hold your finish until the ball lands. Your belt buckle faces the target and your trail toe taps the ground freely.'],
+  chair: ['Chair behind you', 'Set up with your backside just touching a chair or wall. Keep contact through the backswing, then roll onto the lead side as you swing down.'],
+  hinge: ['Hip hinge', 'Stand tall with a club along your spine. Push your hips straight back until you see the ball, keeping the club on your head and tailbone. Then soften your knees.'],
+  ballWall: ['Takeaway gate', 'Put a headcover just outside and just inside your hand path, a foot behind the ball. Take the club away through the gap.'],
+  headcover: ['Headcover outside the ball', 'Place a headcover just outside and behind the ball. Swing down without touching it, so your hands drop before they move out.'],
+  backToTarget: ['Keep your back to the target', 'From the top, start your arms down while your back still faces the target. Rehearse it slowly three times before each shot.'],
+  trailTray: ['Waiter’s tray', 'Stop at the top and check that your trail palm faces up, as if holding a tray, and your lead arm lies across your shoulders.'],
+};
+const d = (...ids) => ids.map((i) => ({ name: DRILLS[i][0], how: DRILLS[i][1] }));
+export const ALL_DRILLS = DRILLS;
+
+const bendDTL = (c, n) => c.leanFromVertical(c.hip(n), c.chest(n), c.sign);
+const turned = (c, n, a, b) => c.wrap(c.turnFaceOn(c.world(n, a), c.world(n, b), c.sign) - c.turnFaceOn(c.world('address', a), c.world('address', b), c.sign));
+const SH = ['LSh', 'TSh'], HIP = ['LHip', 'THip'], LEAD = ['LSh', 'LEl', 'LWr'], WR = ['LWr', 'TWr'], EAR = ['LEar', 'TEar'];
+
+// The picture gives a second opinion on turn: shoulders look narrower as they turn. Disagreement lowers confidence.
+const turnDoubt = (a, b) => (c) => {
+  const w = (n) => Math.abs(c.pt(n, a)[0] - c.pt(n, b)[0]);
+  const flat = (Math.acos(Math.min(1, w('top') / Math.max(1e-4, w('address')))) * 180) / Math.PI;
+  const est = Math.min(90, Math.abs(turned(c, 'top', a, b)));
+  return Math.abs(flat - est) > 28 ? 0.6 : 1;
+};
+
+export const CHECKS = [
+  // ───────────── Face-on ─────────────
+  {
+    id: 'f-spine', view: 'face', position: 'address', label: 'Spine tilt', unit: '°', range: [1, 14], margin: 5, cap: 0.95, weight: 0.7, family: 'setup-tilt', source: 'guide', joints: [...SH, ...HIP],
+    value: (c) => c.leanFromVertical(c.hip('address'), c.chest('address'), -c.sign),
+    about: 'How far your upper body leans away from the target at setup. A small lean helps you stay behind the ball.',
+    good: 'A small lean away from the target. That sets you up to stay behind the ball.',
+    low: 'Your upper body is level or leaning toward the target. That makes it hard to turn behind the ball and can lead to steep, thin or sliced shots.',
+    high: 'You’re leaning well away from the target. That can make you hang back and hit the ground behind the ball.',
+    lowDrills: d('mirror'), highDrills: d('mirror', 'feetTogether'), draw: 'spine',
+  },
+  {
+    id: 'f-stance', view: 'face', position: 'address', label: 'Stance width', unit: '×', range: [1, 1.95], margin: 0.35, cap: 0.95, weight: 0.5, family: 'stance', source: 'guide', joints: ['LAn', 'TAn', ...SH],
+    value: (c) => Math.abs(c.pt('address', 'LAn')[0] - c.pt('address', 'TAn')[0]) / Math.abs(c.pt('address', 'LSh')[0] - c.pt('address', 'TSh')[0]),
+    about: 'The gap between your ankles compared with your shoulders.',
+    good: 'Wide enough to stay balanced and narrow enough to turn.',
+    low: 'Your feet are closer together than your shoulders. It’s hard to keep your balance in a full swing.',
+    high: 'Your stance is very wide. It stops your hips turning and makes it harder to get onto your lead side.',
+    lowDrills: d('stanceClub'), highDrills: d('stanceClub', 'stepThrough'), draw: 'stance',
+  },
+  {
+    id: 'f-takehead', view: 'face', position: 'takeaway', label: 'Head movement', unit: 'in', range: [-1.8, 1], margin: 1, cap: 0.95, weight: 0.6, family: 'head-back', source: 'guide', joints: EAR,
+    value: (c) => c.along(c.head('address'), c.head('takeaway')),
+    about: 'How far your head has drifted sideways since setup.',
+    good: 'Your head stays quiet as the club starts back.',
+    low: 'Your head is sliding away from the target early. You then have to find your way back to the ball on the way down.',
+    high: 'Your head is moving toward the target as you start back. That’s the start of a reverse pivot.',
+    lowDrills: d('wallHead', 'stickHip'), highDrills: d('wallHead', 'trailInside'), draw: 'plumb-head',
+  },
+  {
+    id: 'f-takearm', view: 'face', position: 'takeaway', label: 'Lead arm', unit: '°', range: [155, 180], margin: 15, cap: 0.68, weight: 0.5, family: 'lead-arm-back', source: 'guide', joints: LEAD,
+    value: (c) => c.jointAngle(c.pt('takeaway', 'LSh'), c.pt('takeaway', 'LEl'), c.pt('takeaway', 'LWr')),
+    about: 'How straight your lead elbow is. 180° is fully straight.',
+    good: 'Your lead arm is long, so the club starts back wide.',
+    low: 'Your lead arm is already folding. The club gets narrow early, which costs you speed and consistent contact.',
+    lowDrills: d('leadArmOnly', 'towelChest'), draw: 'lead-arm',
+  },
+  {
+    id: 'f-sway', view: 'face', position: 'backswing', label: 'Hip sway', unit: 'in', range: [-3, 1], margin: 1.2, cap: 0.95, weight: 1, family: 'sway', source: 'tour', joints: HIP,
+    value: (c) => c.along(c.hip('address'), c.hip('backswing')),
+    about: 'How far your hips have moved sideways since setup. A little away from the target is normal.',
+    good: 'Your hips are turning with only a small shift. That loads your trail side without sliding.',
+    low: 'Your hips are sliding away from the target instead of turning. You have to slide all the way back to strike the ball cleanly.',
+    high: 'Your hips are moving toward the target in the backswing. Your weight never loads into your trail side.',
+    lowDrills: d('stickHip', 'trailInside'), highDrills: d('trailInside', 'clubShoulders'), draw: 'plumb-hip',
+  },
+  {
+    id: 'f-topsway', view: 'face', position: 'top', label: 'Hip sway', unit: 'in', range: [-2.4, 1.3], margin: 1.2, cap: 0.95, weight: 0.95, family: 'sway', source: 'tour', joints: HIP,
+    value: (c) => c.along(c.hip('address'), c.hip('top')),
+    about: 'Where your hips are at the top, compared with setup. Tour hips are back close to where they started.',
+    good: 'Your hips are back near where they started. That’s what tour players do at the top.',
+    low: 'Your hips are still well away from the target at the top, so your downswing starts late.',
+    high: 'Your hips are already well toward the target at the top. Your upper body usually tips back to balance it.',
+    lowDrills: d('stickHip', 'stepThrough'), highDrills: d('trailInside'), draw: 'plumb-hip',
+  },
+  {
+    id: 'f-toptilt', view: 'face', position: 'top', label: 'Shoulder tilt', unit: '°', range: [24, 47], margin: 9, cap: 0.6, weight: 0.7, family: 'shoulder-tilt-top', source: 'tour', estimate: true, joints: SH,
+    value: (c) => c.tilt3D(c.world('top', 'LSh'), c.world('top', 'TSh')),
+    about: 'How much lower your lead shoulder is than your trail shoulder at the top.',
+    good: 'Your lead shoulder has turned down toward the ball, close to the tour average of 36°.',
+    low: 'Your shoulders are turning too level. That usually means you’ve stood up out of your posture.',
+    high: 'Your lead shoulder is dipping steeply. Your arms may be lifting instead of turning with your chest.',
+    lowDrills: d('clubShouldersDown', 'chair'), highDrills: d('clubShoulders'), draw: 'shoulders',
+  },
+  {
+    id: 'f-topturn', view: 'face', position: 'top', label: 'Shoulder turn', unit: '°', range: [76, 118], margin: 16, cap: 0.5, weight: 0.7, family: 'shoulder-turn', source: 'tour', estimate: true, joints: SH, doubt: turnDoubt('LSh', 'TSh'),
+    value: (c) => -turned(c, 'top', 'LSh', 'TSh'),
+    about: 'How far your shoulders have turned since setup. One camera can only estimate this.',
+    good: 'A full turn. Tour players average about 98°.',
+    low: 'Your shoulders look short of a full turn. Your arms then have to supply the rest of the backswing.',
+    high: 'This is a very big turn. It’s only a problem if you lose your balance or your lead arm folds.',
+    lowDrills: d('clubShoulders', 'backToTarget'), highDrills: d('towelChest'), draw: 'shoulders',
+  },
+  {
+    id: 'f-tophip', view: 'face', position: 'top', label: 'Hip turn', unit: '°', range: [28, 62], margin: 13, cap: 0.48, weight: 0.5, family: 'hip-turn-top', source: 'tour', estimate: true, joints: HIP, doubt: turnDoubt('LHip', 'THip'),
+    value: (c) => -turned(c, 'top', 'LHip', 'THip'),
+    about: 'How far your hips have turned since setup. One camera can only estimate this.',
+    good: 'Your hips have turned enough to free your shoulders. Tour players average about 40°.',
+    low: 'Your hips look restricted, which limits how far your shoulders can turn.',
+    high: 'Your hips look turned a long way, which leaves less stretch between hips and shoulders.',
+    lowDrills: d('clubShoulders', 'trailInside'), highDrills: d('trailInside'), draw: 'hips',
+  },
+  {
+    id: 'f-toparm', view: 'face', position: 'top', label: 'Lead arm', unit: '°', range: [142, 180], margin: 18, cap: 0.66, weight: 0.65, family: 'lead-arm-back', source: 'guide', joints: LEAD,
+    value: (c) => c.jointAngle(c.pt('top', 'LSh'), c.pt('top', 'LEl'), c.pt('top', 'LWr')),
+    about: 'How straight your lead elbow is at the top. Slightly soft is fine.',
+    good: 'Your lead arm has kept its width.',
+    low: 'Your lead arm has folded at the top. It has to straighten again before impact, which makes contact inconsistent.',
+    lowDrills: d('leadArmOnly', 'towelChest'), draw: 'lead-arm',
+  },
+  {
+    id: 'f-lead', view: 'face', position: 'transition', label: 'Hips start first', unit: 'in', range: [0.1, 3.5], margin: 0.8, cap: 0.62, weight: 0.8, family: 'hip-shift', source: 'guide', needsRate: 100, joints: HIP,
+    value: (c) => c.along(c.hip('top'), c.hip('transition')),
+    about: 'How far your hips move toward the target as your hands start down. This happens fast, so it needs slo-mo video.',
+    good: 'Your hips move toward the target before your arms come down.',
+    low: 'Your arms are starting the downswing before your hips. That often throws the club outside the ball.',
+    high: 'Your hips are lunging toward the target, which can leave your arms behind.',
+    lowDrills: d('stepThrough', 'pumpDrill'), highDrills: d('bump', 'feetTogether'), draw: 'plumb-hip',
+  },
+  {
+    id: 'f-downhip', view: 'face', position: 'downswing', label: 'Hip shift', unit: 'in', range: [0.6, 5.5], margin: 1.5, cap: 0.68, weight: 0.8, family: 'hip-shift', source: 'guide', joints: HIP,
+    value: (c) => c.along(c.hip('address'), c.hip('downswing')),
+    about: 'How far your hips have moved toward the target since setup.',
+    good: 'Your hips are already moving onto your lead side.',
+    low: 'Your hips are hanging back as the club comes down. That leads to fat and thin shots.',
+    high: 'Your hips have slid a long way toward the target without turning.',
+    lowDrills: d('stepThrough', 'bump'), highDrills: d('bump', 'feetTogether'), draw: 'plumb-hip',
+  },
+  {
+    id: 'f-downhead', view: 'face', position: 'downswing', label: 'Head position', unit: 'in', range: [-4.5, 1], margin: 1.5, cap: 0.68, weight: 0.75, family: 'head-down', source: 'guide', joints: EAR,
+    value: (c) => c.along(c.head('address'), c.head('downswing')),
+    about: 'Where your head is compared with setup. It should stay level with or behind where it started.',
+    good: 'Your head is staying back while your hips move forward.',
+    low: 'Your head has dropped well back from the target. You’re likely to hit the ground early.',
+    high: 'Your head is lunging toward the target ahead of the club. That steepens the swing.',
+    lowDrills: d('stepThrough'), highDrills: d('headBack', 'wallHead'), draw: 'plumb-head',
+  },
+  {
+    id: 'f-impacthip', view: 'face', position: 'impact', label: 'Hip shift', unit: 'in', range: [2, 6.8], margin: 1.6, cap: 0.68, weight: 1, family: 'hip-shift', source: 'tour', joints: HIP,
+    value: (c) => c.along(c.hip('address'), c.hip('impact')),
+    about: 'How far your hips are toward the target at impact. Most tour players are between 3 and 6 inches.',
+    good: 'Your hips are well onto your lead side at impact, in the tour range.',
+    low: 'Your hips haven’t moved far enough toward the target. The low point of the swing ends up behind the ball.',
+    high: 'Your hips have slid past the tour range, which usually means they moved sideways more than they turned.',
+    lowDrills: d('stepThrough', 'bump'), highDrills: d('bump', 'openImpact'), draw: 'plumb-hip',
+  },
+  {
+    id: 'f-impacthead', view: 'face', position: 'impact', label: 'Head position', unit: 'in', range: [-5, 1], margin: 1.5, cap: 0.68, weight: 0.85, family: 'head-down', source: 'guide', joints: EAR,
+    value: (c) => c.along(c.head('address'), c.head('impact')),
+    about: 'Where your head is at impact compared with setup.',
+    good: 'Your head is level with or behind its starting spot, so you can hit against a steady upper body.',
+    low: 'Your head has fallen back behind the ball. Expect fat or thin shots and weak contact.',
+    high: 'Your head has moved ahead of where it started. That can cause pulls, slices and steep divots.',
+    lowDrills: d('stepThrough', 'openImpact'), highDrills: d('headBack', 'feetTogether'), draw: 'plumb-head',
+  },
+  {
+    id: 'f-impacttilt', view: 'face', position: 'impact', label: 'Shoulder tilt', unit: '°', range: [18, 50], margin: 10, cap: 0.58, weight: 0.6, family: 'shoulder-tilt-impact', source: 'tour', estimate: true, joints: SH,
+    value: (c) => c.tilt3D(c.world('impact', 'TSh'), c.world('impact', 'LSh')),
+    about: 'How much lower your trail shoulder is than your lead shoulder at impact.',
+    good: 'Your trail shoulder is working down and under. The tour average is 39°.',
+    low: 'Your shoulders are level at impact, so your trail shoulder is moving out over the ball instead of under.',
+    high: 'Your trail shoulder is dropping a long way. You may be hanging back.',
+    lowDrills: d('openImpact', 'pumpDrill'), highDrills: d('stepThrough'), draw: 'shoulders',
+  },
+  {
+    id: 'f-impactarm', view: 'face', position: 'impact', label: 'Lead arm', unit: '°', range: [150, 180], margin: 15, cap: 0.62, weight: 0.75, family: 'lead-arm-impact', source: 'guide', joints: LEAD,
+    value: (c) => c.jointAngle(c.pt('impact', 'LSh'), c.pt('impact', 'LEl'), c.pt('impact', 'LWr')),
+    about: 'How straight your lead elbow is as you strike the ball.',
+    good: 'Your lead arm is long at impact, which keeps the low point steady.',
+    low: 'Your lead elbow is bent at impact. It’s often called a chicken wing, and it costs distance and adds slice.',
+    lowDrills: d('bothArms', 'towelChest'), draw: 'lead-arm',
+  },
+  {
+    id: 'f-impactturn', view: 'face', position: 'impact', label: 'Hip turn', unit: '°', range: [18, 58], margin: 15, cap: 0.42, weight: 0.6, family: 'hip-turn-impact', source: 'tour', estimate: true, joints: HIP,
+    value: (c) => turned(c, 'impact', 'LHip', 'THip'),
+    about: 'How open your hips are at impact. One camera can only give a rough figure.',
+    good: 'Your hips look open to the target. The tour average is 36° to 40°.',
+    low: 'Your hips may be stalling, which leaves your hands to square the club.',
+    high: 'Your hips look very open at impact.',
+    lowDrills: d('openImpact', 'bump'), highDrills: d('feetTogether'), draw: 'hips',
+  },
+  {
+    id: 'f-extend', view: 'face', position: 'follow', label: 'Trail arm extension', unit: '°', range: [138, 180], margin: 20, cap: 0.62, weight: 0.5, family: 'extension', source: 'guide', joints: ['TSh', 'TEl', 'TWr'],
+    value: (c) => c.jointAngle(c.pt('follow', 'TSh'), c.pt('follow', 'TEl'), c.pt('follow', 'TWr')),
+    about: 'How straight your trail arm is just after impact.',
+    good: 'Your trail arm is extending through the shot.',
+    low: 'Your trail arm is still bent after impact, so you’re pulling the club in instead of swinging through.',
+    lowDrills: d('bothArms'), draw: 'trail-arm',
+  },
+  {
+    id: 'f-finish', view: 'face', position: 'finish', label: 'Hips over lead foot', unit: '%', range: [76, 130], margin: 14, cap: 0.92, weight: 0.8, family: 'finish', source: 'guide', joints: HIP,
+    value: (c) => {
+      const a = c.pt('address', 'TAn'), b = c.pt('address', 'LAn');
+      return (100 * c.along(a, c.hip('finish'))) / c.along(a, b);
+    },
+    about: 'Where your hips finish between your feet. 0% is over the trail foot and 100% is over the lead foot. This is position, not measured pressure.',
+    good: 'You’ve finished on your lead side.',
+    low: 'Your hips finish between your feet or further back, so your weight never got through the shot.',
+    high: 'You’ve gone past your lead foot, which suggests a slide or a loss of balance.',
+    lowDrills: d('holdFinish', 'stepThrough'), highDrills: d('holdFinish', 'feetTogether'), draw: 'plumb-foot',
+  },
+
+  // ───────────── Down the line ─────────────
+  {
+    id: 'd-bend', view: 'dtl', position: 'address', label: 'Forward bend', unit: '°', range: [24, 47], margin: 7, cap: 0.95, weight: 0.8, family: 'setup-bend', source: 'guide', joints: [...SH, ...HIP],
+    value: (c) => bendDTL(c, 'address'),
+    about: 'How far your upper body tips toward the ball from your hips.',
+    good: 'Good forward bend from the hips, with room for your arms to swing.',
+    low: 'You’re standing quite upright. Your arms have no room, so the swing gets flat and around you.',
+    high: 'You’re bent well over the ball. It’s hard to hold that through the swing, so most golfers stand up out of it.',
+    lowDrills: d('hinge', 'mirror'), highDrills: d('hinge', 'mirror'), draw: 'spine',
+  },
+  {
+    id: 'd-knee', view: 'dtl', position: 'address', label: 'Knee flex', unit: '°', range: [10, 40], margin: 8, cap: 0.92, weight: 0.45, family: 'setup-knee', source: 'guide', joints: ['THip', 'TKn', 'TAn'],
+    value: (c) => 180 - c.jointAngle(c.pt('address', 'THip'), c.pt('address', 'TKn'), c.pt('address', 'TAn')),
+    about: 'How bent your trail knee is at setup.',
+    good: 'Your knees are soft and ready to move.',
+    low: 'Your legs are nearly straight, which limits your hip turn and your balance.',
+    high: 'Your knees are very bent. You’ll tend to rise as you swing.',
+    lowDrills: d('hinge'), highDrills: d('hinge', 'mirror'), draw: 'trail-leg',
+  },
+  {
+    id: 'd-takehands', view: 'dtl', position: 'takeaway', label: 'Hand path', unit: 'in', range: [-6, 2.5], margin: 2.5, cap: 0.66, weight: 0.6, family: 'takeaway-path', source: 'guide', joints: WR,
+    value: (c) => c.along(c.hands('address'), c.hands('takeaway')),
+    about: 'Whether your hands move in toward your body or out toward the ball as you start back.',
+    good: 'Your hands start back on a neutral path.',
+    low: 'Your hands are pulling in behind you early. The club gets stuck and has to loop over on the way down.',
+    high: 'Your hands are pushing out toward the ball. That sets up a steep, across-the-ball downswing.',
+    lowDrills: d('ballWall', 'towelChest'), highDrills: d('ballWall', 'towelChest'), draw: 'hand-path',
+  },
+  {
+    id: 'd-backposture', view: 'dtl', position: 'backswing', label: 'Posture held', unit: '°', signed: true, range: [-7, 8], margin: 5, cap: 0.92, weight: 0.8, family: 'posture-back', source: 'guide', joints: [...SH, ...HIP],
+    value: (c) => bendDTL(c, 'backswing') - bendDTL(c, 'address'),
+    about: 'How much your forward bend has changed since setup. Negative means you’ve stood up.',
+    good: 'You’re turning around the same spine angle you set up with.',
+    low: 'You’re standing up in the backswing. You then have to dip back down to reach the ball.',
+    high: 'Your chest is dropping toward the ball as you turn.',
+    lowDrills: d('clubShouldersDown', 'chair'), highDrills: d('wallHead', 'clubShoulders'), draw: 'spine',
+  },
+  {
+    id: 'd-topposture', view: 'dtl', position: 'top', label: 'Posture held', unit: '°', signed: true, range: [-8, 8], margin: 5, cap: 0.88, weight: 0.85, family: 'posture-back', source: 'guide', joints: [...SH, ...HIP],
+    value: (c) => bendDTL(c, 'top') - bendDTL(c, 'address'),
+    about: 'How much your forward bend has changed by the top. Negative means you’ve stood up.',
+    good: 'You’ve kept your spine angle to the top.',
+    low: 'You’ve stood up by the top of the backswing. Contact becomes a matter of timing.',
+    high: 'You’ve dropped down by the top, so you have to rise again on the way through.',
+    lowDrills: d('clubShouldersDown', 'chair'), highDrills: d('wallHead'), draw: 'spine',
+  },
+  {
+    id: 'd-topplane', view: 'dtl', position: 'top', label: 'Arm plane', unit: '°', signed: true, range: [-12, 30], margin: 12, cap: 0.6, weight: 0.65, family: 'arm-plane', source: 'guide', joints: ['LSh', 'TSh', 'LWr'],
+    value: (c) => {
+      const a = c.pt('top', 'LSh'), b = c.pt('top', 'TSh'), h = c.pt('top', 'LWr');
+      const rise = (p) => (Math.atan2(a[1] - p[1], c.sign * (a[0] - p[0])) * 180) / Math.PI;
+      return c.wrap(rise(h) - rise(b));
+    },
+    about: 'The angle of your lead arm compared with your shoulders. 0° is level with them and positive is more upright. This is your arm, not the club.',
+    good: 'Your lead arm sits close to the line of your shoulders, or a little above it.',
+    low: 'Your lead arm is below your shoulder line. That’s a flat position, and hooks and blocks can follow.',
+    high: 'Your lead arm is well above your shoulder line. An upright position tends to come down steeply.',
+    lowDrills: d('trailTray', 'clubShoulders'), highDrills: d('towelChest', 'trailTray'), draw: 'arm-plane',
+  },
+  {
+    id: 'd-topthrust', view: 'dtl', position: 'top', label: 'Hip depth', unit: 'in', range: [-3.5, 1.1], margin: 1.1, cap: 0.88, weight: 0.65, family: 'thrust', source: 'guide', joints: HIP,
+    value: (c) => c.along(c.hip('address'), c.hip('top')),
+    about: 'Whether your hips have moved toward the ball since setup.',
+    good: 'Your hips have stayed back, leaving room for your arms.',
+    low: 'Your hips have moved well back, which can pull you onto your heels.',
+    high: 'Your hips are moving toward the ball in the backswing, so your arms are running out of room already.',
+    lowDrills: d('mirror'), highDrills: d('chair'), draw: 'plumb-hip',
+  },
+  {
+    id: 'd-path', view: 'dtl', position: 'transition', label: 'Hands down vs. back', unit: 'in', range: [-9, 1.2], margin: 2, cap: 0.62, weight: 0.95, family: 'over-the-top', source: 'guide', joints: WR,
+    value: (c) => {
+      // Compare the two paths at the same height, with the lead arm about level.
+      const y = c.hands('downswing')[1];
+      let best = c.pos.backswing, gap = Infinity;
+      for (let i = c.pos.address; i <= c.pos.top; i++) { const g = Math.abs(c.hands(i)[1] - y); if (g < gap) { gap = g; best = i; } }
+      return c.along(c.hands(best), c.hands('downswing'));
+    },
+    about: 'Where your hands come down compared with where they went up, at the same height. Positive means they came down closer to the ball. This follows your hands, not the club.',
+    good: 'Your hands come down on or inside the path they went up.',
+    low: 'Your hands are dropping a long way behind you, which can leave the club stuck.',
+    high: 'Your hands are coming down outside the path they went up. That’s the classic over-the-top move, and it leads to pulls and slices.',
+    lowDrills: d('pumpDrill'), highDrills: d('headcover', 'backToTarget'), draw: 'hand-path',
+  },
+  {
+    id: 'd-downthrust', view: 'dtl', position: 'downswing', label: 'Hip thrust', unit: 'in', range: [-3.5, 1], margin: 1.2, cap: 0.68, weight: 0.9, family: 'thrust', source: 'guide', joints: HIP,
+    value: (c) => c.along(c.hip('address'), c.hip('downswing')),
+    about: 'How far your hips have moved toward the ball since setup.',
+    good: 'Your hips are staying back as they turn.',
+    low: 'Your hips have moved well away from the ball.',
+    high: 'Your hips are pushing toward the ball. Your arms lose their space and you have to stand up to make contact.',
+    lowDrills: d('mirror'), highDrills: d('chair', 'bump'), draw: 'plumb-hip',
+  },
+  {
+    id: 'd-impactposture', view: 'dtl', position: 'impact', label: 'Posture held', unit: '°', signed: true, range: [-9, 11], margin: 6, cap: 0.68, weight: 1, family: 'posture-down', source: 'guide', joints: [...SH, ...HIP],
+    value: (c) => bendDTL(c, 'impact') - bendDTL(c, 'address'),
+    about: 'How much of your setup bend you’ve kept at impact. Negative means you’ve stood up.',
+    good: 'You’ve kept your spine angle into the ball.',
+    low: 'You’re standing up through impact. Expect thin shots, heel strikes and blocks.',
+    high: 'Your chest is diving toward the ball at impact.',
+    lowDrills: d('chair', 'openImpact'), highDrills: d('headBack', 'feetTogether'), draw: 'spine',
+  },
+  {
+    id: 'd-early', view: 'dtl', position: 'impact', label: 'Early extension', unit: 'in', range: [-4, 1.2], margin: 1.3, cap: 0.68, weight: 1.05, family: 'thrust', source: 'guide', joints: HIP,
+    value: (c) => c.along(c.hip('address'), c.hip('impact')),
+    about: 'How far your hips have moved toward the ball at impact compared with setup.',
+    good: 'Your hips have kept their distance from the ball.',
+    low: 'Your hips have moved well away from the ball.',
+    high: 'Your hips have pushed toward the ball before impact. This is early extension, and it’s a common cause of thin and shanked shots.',
+    lowDrills: d('mirror'), highDrills: d('chair', 'bump'), draw: 'plumb-hip',
+  },
+  {
+    id: 'd-follow', view: 'dtl', position: 'follow', label: 'Posture held', unit: '°', signed: true, range: [-18, 14], margin: 9, cap: 0.6, weight: 0.45, family: 'posture-down', source: 'guide', joints: [...SH, ...HIP],
+    value: (c) => bendDTL(c, 'follow') - bendDTL(c, 'address'),
+    about: 'How much of your setup bend is left just after impact. Some rise is normal here.',
+    good: 'You’re staying in your posture through the ball.',
+    low: 'You’re springing up straight after impact.',
+    high: 'You’re still bending down after impact, instead of turning up and through.',
+    lowDrills: d('bothArms', 'chair'), highDrills: d('holdFinish'), draw: 'spine',
+  },
+  {
+    id: 'd-balance', view: 'dtl', position: 'finish', label: 'Balance', unit: 'in', range: [-7, 7], margin: 3, cap: 0.62, weight: 0.5, family: 'finish', source: 'guide', joints: SH,
+    value: (c) => c.along(c.pt('finish', 'LAn'), c.chest('finish')),
+    about: 'Where your chest finishes over your lead foot. Positive is toward the ball side.',
+    good: 'You finish stacked over your lead foot.',
+    low: 'You’re falling back away from the ball at the finish.',
+    high: 'You’re tipping toward the ball side at the finish.',
+    lowDrills: d('holdFinish'), highDrills: d('holdFinish', 'feetTogether'), draw: 'plumb-foot',
+  },
+];
+
+export const checkById = Object.fromEntries(CHECKS.map((c) => [c.id, c]));
+
+/** "2 in", "36°", "1.4×". Rounded to what one camera can honestly claim. */
+export function formatValue(check, v) {
+  const sign = check.signed || check.unit === 'in' ? (v > 0.24 ? '+' : v < -0.24 ? '−' : '') : v < -0.5 ? '−' : '';
+  const a = Math.abs(v);
+  if (check.unit === 'in') { const r = Math.round(a * 2) / 2; return `${r ? sign : ''}${r} in`; }
+  if (check.unit === '×') return `${v.toFixed(1)}×`;
+  const r = Math.round(a);
+  return `${r ? sign : ''}${r}${check.unit}`;
+}
+export function formatRange(check) {
+  const n = (v) => (check.unit === '×' ? v.toFixed(1) : `${v < 0 ? '−' : ''}${Math.round(Math.abs(v) * (check.unit === 'in' ? 2 : 1)) / (check.unit === 'in' ? 2 : 1)}`);
+  const u = check.unit === 'in' ? ' in' : check.unit;
+  if (check.unit === '°' && check.range[1] === 180) return `${n(check.range[0])}° or more`;
+  return `${n(check.range[0])} to ${n(check.range[1])}${u}`;
+}
+/** Which way a distance points, in words. */
+export function direction(check, v) {
+  if (check.unit !== 'in' || Math.abs(v) < 0.25) return '';
+  return check.view === 'face' ? (v > 0 ? 'toward the target' : 'away from the target') : v > 0 ? 'toward the ball' : 'away from the ball';
+}

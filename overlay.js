@@ -1,0 +1,85 @@
+// Draws the skeleton, angles and reference lines over a video frame.
+import { roles, mid, jointAngle } from './engine.js';
+
+export const COLOR = { chalk: '#f1f4ea', sky: '#8cc8ff', good: '#7fd69a', work: '#f5bd55', issue: '#ff7f6b', unsure: '#9db5ab' };
+
+/**
+ * ctx is already scaled so that 1 unit is one picture height.
+ * o: { frame, address, track, index, pos, view, hand, skeleton, angles, lines, focus: check, status }
+ */
+export function drawOverlay(ctx, o) {
+  const { frame, view, hand } = o, R = roles(hand), p = frame.p, s = hand === 'left' ? -1 : 1, u = o.unit || 0.0035;
+  const P = (k, f = frame) => f.p[R[k]];
+  const hip = (f = frame) => mid(P('LHip', f), P('THip', f)), chest = (f = frame) => mid(P('LSh', f), P('TSh', f));
+  const head = (f = frame) => mid(P('LEar', f), P('TEar', f)), hands = (f = frame) => mid(P('LWr', f), P('TWr', f));
+  ctx.lineCap = ctx.lineJoin = 'round';
+  const line = (pts, color, w = 1, dash = [], alpha = 1) => {
+    ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = w * u * 1.4; ctx.setLineDash(dash.map((d) => d * u));
+    ctx.beginPath(); pts.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]))); ctx.stroke(); ctx.restore();
+  };
+  const under = (pts, w) => line(pts, '#06110f', w + 1.6, [], 0.45);
+  const strong = (pts, color, w = 2) => { under(pts, w); line(pts, color, w); };
+  const dot = (q, color, r = 2.2) => { ctx.fillStyle = '#06110f80'; ctx.beginPath(); ctx.arc(q[0], q[1], (r + 0.7) * u, 0, 7); ctx.fill(); ctx.fillStyle = color; ctx.beginPath(); ctx.arc(q[0], q[1], r * u, 0, 7); ctx.fill(); };
+  // Text is drawn in real pixels: browsers can't set type at a fraction of a pixel and scale it up.
+  const label = (text, x, y, color) => {
+    const m = ctx.getTransform(), px = m.a * u;
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.font = `700 ${12.5 * px}px -apple-system, system-ui, sans-serif`; ctx.textBaseline = 'middle';
+    const w = ctx.measureText(text).width + 9 * px, right = m.e + m.a * (o.width || 1);
+    const X = Math.min(Math.max(m.e + m.a * x, m.e + 2 * px), right - w - 2 * px), Y = m.f + m.a * y;
+    ctx.fillStyle = '#0a1917e6'; ctx.beginPath(); ctx.roundRect(X, Y - 9.5 * px, w, 19 * px, 6 * px); ctx.fill();
+    ctx.fillStyle = color; ctx.fillText(text, X + 4.5 * px, Y + 0.6 * px); ctx.restore();
+  };
+  const extend = (a, b, k0, k1) => [[a[0] - (b[0] - a[0]) * k0, a[1] - (b[1] - a[1]) * k0], [b[0] + (b[0] - a[0]) * k1, b[1] + (b[1] - a[1]) * k1]];
+  const plumb = (x, color, alpha = 0.9) => line([[x, 0.02], [x, 0.98]], color, 1.1, [4, 4], alpha);
+  const A = o.address || frame;
+
+  if (o.lines) {
+    // Where you started (dashed) against where you are now.
+    if (view === 'face') { plumb(hip(A)[0], COLOR.chalk, 0.55); line(extend(hip(), chest(), 0.1, 0.6), COLOR.chalk, 1.3, [], 0.85); }
+    else { plumb(Math.min(...['LHip', 'THip'].map((k) => P(k, A)[0] * s)) * s, COLOR.chalk, 0.55); line(extend(hip(A), chest(A), 0.1, 0.6), COLOR.chalk, 1.1, [4, 4], 0.55); line(extend(hip(), chest(), 0.1, 0.6), COLOR.chalk, 1.3, [], 0.85); }
+  }
+  if (o.skeleton) {
+    const bone = (a, b, c) => { if (Math.min(P(a)[2], P(b)[2]) < 0.2) return; strong([P(a), P(b)], c, 1.7); };
+    for (const [side, c] of [['T', COLOR.chalk], ['L', COLOR.sky]]) for (const [a, b] of [['Sh', 'El'], ['El', 'Wr'], ['Sh', 'Hip'], ['Hip', 'Kn'], ['Kn', 'An'], ['He', 'To']]) bone(side + a, side + b, c);
+    bone('LSh', 'TSh', COLOR.chalk); bone('LHip', 'THip', COLOR.chalk);
+    for (const side of ['T', 'L']) for (const k of ['Sh', 'El', 'Wr', 'Hip', 'Kn', 'An']) if (P(side + k)[2] > 0.2) dot(P(side + k), side === 'L' ? COLOR.sky : COLOR.chalk);
+    const h = head(); ctx.strokeStyle = COLOR.chalk; ctx.lineWidth = 2.2 * u; ctx.beginPath(); ctx.arc(h[0], h[1], Math.hypot(chest()[0] - h[0], chest()[1] - h[1]) * 0.42, 0, 7); ctx.stroke();
+  }
+  if (o.angles) {
+    const at = (a, b, c, side) => {
+      const q = [P(a), P(b), P(c)];
+      if (Math.min(...q.map((k) => k[2])) < 0.3) return;
+      label(`${Math.round(jointAngle(...q))}°`, q[1][0] + (side > 0 ? 9 * u : -44 * u), q[1][1], COLOR.sky);
+    };
+    at('LSh', 'LEl', 'LWr', view === 'face' ? s : s); at('THip', 'TKn', 'TAn', -s);
+    const lean = (Math.atan2(s * (view === 'face' ? hip()[0] - chest()[0] : chest()[0] - hip()[0]), hip()[1] - chest()[1]) * 180) / Math.PI;
+    const m = mid(hip(), chest()); label(`${Math.round(lean)}°`, m[0] + 9 * u, m[1], COLOR.chalk);
+  }
+
+  // The check being looked at, in its status color.
+  if (!o.focus) return;
+  const c = COLOR[o.status] || COLOR.chalk, d = o.focus.draw;
+  const moved = (from, now) => { plumb(from[0], c); if (Math.abs(now[0] - from[0]) > 0.004) strong([[from[0], now[1]], now], c, 2.6); dot(now, c, 4); };
+  if (d === 'plumb-hip') moved(hip(A), hip());
+  if (d === 'plumb-head') moved(head(A), head());
+  if (d === 'plumb-foot') moved(view === 'face' ? P('LAn', A) : P('LAn'), view === 'face' ? hip() : chest());
+  if (d === 'spine') {
+    if (o.focus.position !== 'address') line(extend(hip(A), chest(A), 0.1, 0.8), c, 1.4, [4, 4]);
+    else line([hip(), [hip()[0], chest()[1] - 0.06]], c, 1.4, [4, 4]);
+    strong(extend(hip(), chest(), 0, 0.5), c, 4);
+  }
+  if (d === 'lead-arm') strong([P('LSh'), P('LEl'), P('LWr')], c, 3.4);
+  if (d === 'trail-arm') strong([P('TSh'), P('TEl'), P('TWr')], c, 3.4);
+  if (d === 'trail-leg') strong([P('THip'), P('TKn'), P('TAn')], c, 3.4);
+  if (d === 'shoulders') strong(extend(P('TSh'), P('LSh'), 0.35, 0.35), c, 4);
+  if (d === 'hips') strong(extend(P('THip'), P('LHip'), 0.6, 0.6), c, 4);
+  if (d === 'stance') { for (const k of ['L', 'T']) { line([[P(k + 'Sh')[0], P(k + 'Sh')[1]], [P(k + 'Sh')[0], P(k + 'An')[1]]], c, 1.1, [4, 4]); dot(P(k + 'An'), c, 4); } }
+  if (d === 'arm-plane') { line(extend(P('LSh'), P('TSh'), 0.2, 1.1), c, 1.4, [4, 4]); strong([P('LSh'), P('LWr')], c, 3.2); }
+  if (d === 'hand-path' && o.track) {
+    const path = (a, b) => o.track.slice(a, b + 1).map((f) => hands(f));
+    line(path(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.chalk, 1.6, [4, 4], 0.9);
+    if (o.index > o.pos.top) strong(path(o.pos.top, Math.min(o.index, o.pos.impact)), c, 2.6);
+    dot(hands(), c, 4);
+  }
+}

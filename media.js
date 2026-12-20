@@ -1,0 +1,291 @@
+// Reading frames out of a video, and recording from the camera.
+import { startPose, detect } from './pose.js';
+import { analyze, swingWindow, clamp, median, POSITIONS } from './engine.js';
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const once = (el, ev, ms = 8000) => new Promise((ok, no) => {
+  const done = (f) => (e) => { clearTimeout(t); el.removeEventListener(ev, a); el.removeEventListener('error', b); f(e); };
+  const a = done(ok), b = done(() => no(new Error('This video can’t be read.'))), t = setTimeout(b, ms);
+  el.addEventListener(ev, a); el.addEventListener('error', b);
+});
+
+/** A muted, hidden video that can be stepped through. Call close() when finished. */
+export async function openClip(blob) {
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto';
+  v.setAttribute('playsinline', ''); v.className = 'offstage';
+  v.src = URL.createObjectURL(blob);
+  document.body.append(v);
+  const close = () => { v.pause(); URL.revokeObjectURL(v.src); v.removeAttribute('src'); v.load(); v.remove(); };
+  try {
+    const meta = once(v, 'loadedmetadata', 20000); v.load(); await meta;
+    // iPhones don't decode a first frame until the video has been asked to play.
+    try { await v.play(); v.pause(); } catch { /* a tap will start it */ }
+    if (!Number.isFinite(v.duration)) { v.currentTime = 1e6; await once(v, 'seeked').catch(() => {}); if (!Number.isFinite(v.duration)) throw new Error('This video has no length.'); }
+    await seek(v, 0);
+  } catch (e) { close(); throw e; }
+  return { video: v, width: v.videoWidth, height: v.videoHeight, duration: v.duration, close };
+}
+
+export async function seek(v, t) {
+  t = clamp(t, 0, Math.max(0, v.duration - 0.001));
+  if (Math.abs(v.currentTime - t) < 1e-4 && v.readyState >= 2) return;
+  const done = once(v, 'seeked', 4000).catch(() => {});
+  let shown = null;
+  if (v.requestVideoFrameCallback) shown = new Promise((r) => v.requestVideoFrameCallback(r));
+  v.currentTime = t;
+  await done;
+  if (shown) await Promise.race([shown, wait(24)]); // give the picture a moment to land
+}
+
+/** Frames a second, measured from the video itself by playing a little of it slowly. */
+export async function measureFps(v) {
+  if (!v.requestVideoFrameCallback) return 60;
+  const times = [];
+  let on = true;
+  const tick = (_, m) => { times.push(m.mediaTime); if (on) v.requestVideoFrameCallback(tick); };
+  v.requestVideoFrameCallback(tick);
+  await seek(v, Math.min(v.duration * 0.3, 1));
+  v.playbackRate = 0.25;
+  try { await v.play(); await wait(700); } catch { /* leave it at the default */ }
+  v.pause(); v.playbackRate = 1; on = false;
+  const gaps = times.slice(1).map((t, i) => t - times[i]).filter((d) => d > 1e-4 && d < 0.2);
+  if (gaps.length < 4) return 60;
+  const fps = 1 / median(gaps);
+  return [24, 25, 30, 48, 50, 60, 100, 120, 240].reduce((a, b) => (Math.abs(Math.log(b / fps)) < Math.abs(Math.log(a / fps)) ? b : a));
+}
+
+const brightness = (canvas, small) => {
+  small.width = small.height = 24;
+  const c = small.getContext('2d', { willReadFrequently: true });
+  c.drawImage(canvas, 0, 0, 24, 24);
+  const d = c.getImageData(0, 0, 24, 24).data;
+  let s = 0;
+  for (let i = 0; i < d.length; i += 4) s += 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2];
+  return s / (d.length / 4);
+};
+
+/** Reads a clip and returns the analysis, plus a still for each position. `step(fraction, text, canvas, pose)` reports progress. */
+export async function analyzeClip(blob, { view, hand, heightIn, range, step = () => {}, stopped = () => false }) {
+  step(0, 'Opening the video');
+  const clip = await openClip(blob), v = clip.video;
+  try {
+    await startPose();
+    const scale = Math.min(1, 900 / Math.max(clip.width, clip.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(clip.width * scale); canvas.height = Math.round(clip.height * scale);
+    const ctx = canvas.getContext('2d', { willReadFrequently: false }), small = document.createElement('canvas');
+    const width = canvas.width / canvas.height;
+    const look = async (t) => { await seek(v, t); ctx.drawImage(v, 0, 0, canvas.width, canvas.height); return detect(canvas, canvas.width, canvas.height); };
+    const stop = () => { if (stopped()) throw Object.assign(new Error('Stopped'), { stopped: true }); };
+
+    const fps = await measureFps(v);
+    const a = clamp(range?.[0] ?? 0, 0, clip.duration), b = clamp(range?.[1] ?? clip.duration, a, clip.duration);
+
+    // First pass: a quick look to find the swing.
+    const gap = Math.max(1 / 12, (b - a) / 260), coarse = [], lumas = [];
+    const first = async () => {
+      coarse.length = 0;
+      for (let t = a; t < b; t += gap) {
+        stop();
+        const f = await look(t);
+        coarse.push({ t, p: f?.p ?? null, w: f?.w ?? null });
+        if (coarse.length % 12 === 1) lumas.push(brightness(canvas, small));
+        step(0.05 + 0.4 * ((t - a) / (b - a)), 'Finding your swing', canvas, f?.p);
+      }
+    };
+    await first();
+    const found = () => coarse.filter((f) => f.p).length / Math.max(1, coarse.length);
+    if (found() < 0.25) { await startPose('CPU'); await first(); }
+    const luma = median(lumas), coverage = found();
+    const opts = { view, hand, heightIn, width, srcFps: fps, luma };
+    const win = swingWindow(coarse.filter((f) => f.p));
+    if (!win || coverage < 0.5) {
+      const r = analyze(coarse, opts);
+      if (r.ok) r.ok = false;
+      if (luma < 45 && !r.problems.some((p) => p.code === 'tooDark')) r.problems.unshift({ code: 'tooDark', blocking: true, title: 'The video is too dark', text: 'Film in daylight or face the light. Backlighting also makes joints hard to find.' });
+      return { ...r, width, fps, duration: clip.duration };
+    }
+
+    // Second pass: every frame through the downswing, fewer where little happens.
+    const s = Math.max(a, win.start), e = Math.min(b, win.end), times = [];
+    const coreGap = Math.max(1, Math.ceil(((win.coreEnd - win.coreStart) * fps) / 190));
+    const restGap = Math.max(1, Math.ceil(((e - s - (win.coreEnd - win.coreStart)) * fps) / 150));
+    for (let k = Math.ceil(s * fps); (k + 0.5) / fps < e;) {
+      const t = (k + 0.5) / fps; times.push(t);
+      k += t > win.coreStart && t < win.coreEnd ? coreGap : restGap;
+    }
+    const fine = [];
+    for (let i = 0; i < times.length; i++) {
+      stop();
+      const f = await look(times[i]);
+      fine.push({ t: times[i], p: f?.p ?? null, w: f?.w ?? null });
+      step(0.45 + 0.47 * (i / times.length), 'Tracking your joints', canvas, f?.p);
+    }
+    const r = analyze(fine, opts);
+    if (!r.pos) return { ...r, width, fps, duration: clip.duration };
+    step(0.94, 'Measuring each position');
+    const thumbs = {};
+    for (const name of POSITIONS) thumbs[name] = await still(v, r.track[r.pos[name]].t);
+    step(1, 'Done');
+    return { ...r, thumbs, width, fps, duration: clip.duration };
+  } finally { clip.close(); }
+}
+
+/** A small picture of one moment. */
+export async function still(v, t, tall = 360) {
+  await seek(v, t);
+  const c = document.createElement('canvas');
+  c.height = tall; c.width = Math.round((tall * v.videoWidth) / v.videoHeight);
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.72);
+}
+
+// ───────────── camera ─────────────
+
+const TYPES = ['video/mp4;codecs=avc1.640033', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+const KEEP = 3500; // milliseconds of video always on hand before a swing starts
+
+export class Camera {
+  constructor(video) { this.video = video; this.recs = []; this.held = false; this.pair = true; }
+
+  async open(facing = 'environment') {
+    this.close();
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error('This browser can’t record from the camera. Open SwingLab in Safari, or upload a video instead.');
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 120 } },
+    });
+    const track = this.stream.getVideoTracks()[0];
+    const max = track.getCapabilities?.().frameRate?.max;
+    if (max && max > (track.getSettings().frameRate || 30) + 1) await track.applyConstraints({ width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: max } }).catch(() => {});
+    this.fps = Math.round(track.getSettings().frameRate || 0);
+    this.video.srcObject = this.stream;
+    this.video.muted = true; this.video.playsInline = true;
+    await this.video.play();
+    this.type = TYPES.find((t) => MediaRecorder.isTypeSupported(t));
+  }
+
+  record() {
+    const rec = new MediaRecorder(this.stream, { mimeType: this.type, videoBitsPerSecond: 18e6 });
+    const item = { rec, at: performance.now(), parts: [] };
+    rec.ondataavailable = (e) => e.data.size && item.parts.push(e.data);
+    item.blob = new Promise((r) => { rec.onstop = () => r(new Blob(item.parts, { type: (this.type || 'video/mp4').split(';')[0] })); });
+    rec.start();
+    this.recs.push(item);
+    return item;
+  }
+
+  /** Two recordings overlap, so one always has the last few seconds in it. */
+  roll() {
+    this.unroll();
+    this.record();
+    this.timer = setInterval(() => {
+      const now = performance.now(), newest = this.recs[this.recs.length - 1];
+      if (this.held || now - newest.at < KEEP) return;
+      if (!this.pair) { // some browsers allow one recorder only
+        if (now - newest.at > 9000) { this.drop(newest); this.record(); }
+        return;
+      }
+      try {
+        while (this.recs.length > 1) this.drop(this.recs[0]); // never more than two at once
+        this.record();
+      } catch { this.pair = false; }
+    }, 250);
+  }
+  /** Stop swapping recordings while a swing is under way. */
+  hold(on) { this.held = on; }
+  drop(item) { this.recs = this.recs.filter((r) => r !== item); if (item.rec.state !== 'inactive') item.rec.stop(); }
+  unroll() { clearInterval(this.timer); this.held = false; [...this.recs].forEach((r) => this.drop(r)); }
+
+  /** The recording that goes back furthest. */
+  async take() {
+    clearInterval(this.timer);
+    const best = this.recs[0];
+    this.unroll();
+    return best.blob;
+  }
+  startManual() { this.unroll(); this.manual = this.record(); }
+  async stopManual() { const m = this.manual; this.manual = null; this.drop(m); return m.blob; }
+
+  close() {
+    this.unroll();
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.stream = null;
+    if (this.video) this.video.srcObject = null;
+  }
+}
+
+// Short tones, because the screen is hard to see from the ball.
+let audio;
+export function unlockSound() { try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch { /* silent */ } }
+export function tone(...notes) {
+  if (!audio) return;
+  notes.forEach((hz, i) => {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.16;
+    o.frequency.value = hz; o.connect(g).connect(audio.destination);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.35, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    o.start(t); o.stop(t + 0.16);
+  });
+}
+
+// ───────────── phone check ─────────────
+
+/** What this phone's camera really delivers in a web app. */
+export async function testCamera(video) {
+  const cam = new Camera(video), out = {};
+  try {
+    await cam.open();
+    const s = cam.stream.getVideoTracks()[0].getSettings(), caps = cam.stream.getVideoTracks()[0].getCapabilities?.() || {};
+    out.picture = `${video.videoWidth} × ${video.videoHeight}`; out.reported = s.frameRate; out.max = caps.frameRate?.max; out.format = cam.type;
+    const a = cam.record(); await wait(1200);
+    try { cam.record(); out.pair = true; } catch { out.pair = false; }
+    await wait(2000);
+    cam.drop(a);
+    const blob = await a.blob; out.megabytes = blob.size / 1e6;
+    cam.close();
+    const clip = await openClip(blob);
+    out.seconds = clip.duration; out.recorded = await measureFps(clip.video); out.shape = `${clip.width} × ${clip.height}`;
+    clip.close();
+  } finally { cam.close(); }
+  return out;
+}
+
+/** Whether an uploaded slo-mo clip still has all its frames: steps through it and counts repeats. */
+export async function testClip(blob) {
+  const clip = await openClip(blob), v = clip.video, c = document.createElement('canvas');
+  try {
+    const fps = await measureFps(v), x = c.getContext('2d', { willReadFrequently: true });
+    c.width = 96; c.height = Math.round((96 * clip.height) / clip.width);
+    let prev = null, same = 0; const n = Math.min(60, Math.floor(clip.duration * fps * 0.4)), from = Math.floor(clip.duration * fps * 0.35);
+    for (let k = 0; k < n; k++) {
+      await seek(v, (from + k + 0.5) / fps);
+      x.drawImage(v, 0, 0, c.width, c.height);
+      const d = x.getImageData(0, 0, c.width, c.height).data;
+      if (prev) { let diff = 0; for (let i = 0; i < d.length; i += 16) diff += Math.abs(d[i] - prev[i]); if (diff / (d.length / 16) < 0.08) same++; }
+      prev = d;
+    }
+    return { seconds: clip.duration, fps, shape: `${clip.width} × ${clip.height}`, megabytes: blob.size / 1e6, repeats: n > 1 ? same / (n - 1) : null };
+  } finally { clip.close(); }
+}
+
+/** Milliseconds per picture for the pose model, on a clip with a person in it. */
+export async function testPose(blob) {
+  const clip = await openClip(blob), out = {};
+  try {
+    const c = document.createElement('canvas'), k = Math.min(1, 900 / Math.max(clip.width, clip.height));
+    c.width = Math.round(clip.width * k); c.height = Math.round(clip.height * k);
+    for (const want of ['GPU', 'CPU']) {
+      const { delegate } = await startPose(want);
+      let hits = 0, ms = 0;
+      for (let i = 0; i < 24; i++) {
+        await seek(clip.video, (clip.duration * (i + 1)) / 26);
+        c.getContext('2d').drawImage(clip.video, 0, 0, c.width, c.height);
+        const t = performance.now(), f = detect(c, c.width, c.height);
+        if (i > 3) ms += performance.now() - t;
+        if (f) hits++;
+      }
+      out[want] = { ms: ms / 20, found: hits / 24, ran: delegate };
+    }
+  } finally { clip.close(); await startPose('GPU').catch(() => {}); }
+  return out;
+}

@@ -1,0 +1,489 @@
+// Swing analysis. Pure math: no camera, no screen, no storage, so it can all be tested.
+//
+// A frame is { t, p, w }:
+//   t  seconds in the video
+//   p  19 joints as [x, y, confidence]. Both x and y are in units of the picture's height.
+//   w  the same joints in estimated 3D metres [x, y, z]. y is down, z is away from the camera.
+
+import { CHECKS } from './checks.js';
+
+export const POSITIONS = ['address', 'takeaway', 'backswing', 'top', 'transition', 'downswing', 'impact', 'follow', 'finish'];
+export const POSITION_NAMES = {
+  address: 'Address', takeaway: 'Takeaway', backswing: 'Backswing', top: 'Top', transition: 'Transition',
+  downswing: 'Downswing', impact: 'Impact', follow: 'Follow-through', finish: 'Finish',
+};
+
+// MediaPipe landmark numbers that we keep, in storage order.
+export const LANDMARKS = [0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
+const SLOT = {
+  nose: 0, lEar: 1, rEar: 2, lSh: 3, rSh: 4, lEl: 5, rEl: 6, lWr: 7, rWr: 8, lHip: 9, rHip: 10,
+  lKn: 11, rKn: 12, lAn: 13, rAn: 14, lHe: 15, rHe: 16, lTo: 17, rTo: 18,
+};
+export const J = SLOT;
+const HANDS = new Set([SLOT.lEl, SLOT.rEl, SLOT.lWr, SLOT.rWr]);
+
+/** Joint slots named by role: lead is the side nearer the target. */
+export function roles(hand) {
+  const [a, b] = hand === 'left' ? ['r', 'l'] : ['l', 'r'];
+  const r = { nose: SLOT.nose };
+  for (const k of ['Ear', 'Sh', 'El', 'Wr', 'Hip', 'Kn', 'An', 'He', 'To']) { r['L' + k] = SLOT[a + k]; r['T' + k] = SLOT[b + k]; }
+  return r;
+}
+
+// ───────────── small math ─────────────
+export const deg = (r) => (r * 180) / Math.PI;
+export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+export const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.min(a[2] ?? 1, b[2] ?? 1)];
+export const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+export const median = (xs) => {
+  if (!xs.length) return NaN;
+  const s = [...xs].sort((a, b) => a - b), m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+const quantile = (xs, q) => { const s = [...xs].sort((a, b) => a - b); return s[clamp(Math.round(q * (s.length - 1)), 0, s.length - 1)]; };
+
+/** Angle at b between a and c, 0 to 180 degrees. 180 is a straight limb. */
+export function jointAngle(a, b, c) {
+  const u = [a[0] - b[0], a[1] - b[1]], v = [c[0] - b[0], c[1] - b[1]];
+  const n = Math.hypot(...u) * Math.hypot(...v);
+  return n ? deg(Math.acos(clamp((u[0] * v[0] + u[1] * v[1]) / n, -1, 1))) : NaN;
+}
+/** Lean of the line low→high from vertical. Positive leans toward +x times `sign`. */
+export const leanFromVertical = (low, high, sign = 1) => deg(Math.atan2(sign * (high[0] - low[0]), low[1] - high[1]));
+/** Tilt of a 3D line from level. Positive when `b` is higher than `a`. y is down. */
+export function tilt3D(a, b) {
+  const n = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  return n ? deg(Math.asin(clamp((a[1] - b[1]) / n, -1, 1))) : NaN;
+}
+/** Turn of a trail→lead line seen from above, face-on camera. 0 is square, positive is open to the target. */
+export const turnFaceOn = (lead, trail, sign) => deg(Math.atan2(lead[2] - trail[2], sign * (lead[0] - trail[0])));
+const wrap = (d) => ((d + 540) % 360) - 180;
+
+// ───────────── cleaning up the track ─────────────
+
+/** Weighted quadratic fit around each point. Follows a fast hand without flattening its peak. */
+export function smoothTrack(t, x, w, half) {
+  const n = t.length, out = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - half), b = Math.min(n - 1, i + half);
+    const span = Math.max(t[i] - t[a], t[b] - t[i]) * 1.15 || 1;
+    let s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, y0 = 0, y1 = 0, y2 = 0;
+    for (let k = a; k <= b; k++) {
+      const u = (t[k] - t[i]) / span, g = (1 - Math.abs(u) ** 3) ** 3 * (w[k] + 1e-3), u2 = u * u;
+      s0 += g; s1 += g * u; s2 += g * u2; s3 += g * u2 * u; s4 += g * u2 * u2;
+      y0 += g * x[k]; y1 += g * u * x[k]; y2 += g * u2 * x[k];
+    }
+    const D = s0 * (s2 * s4 - s3 * s3) - s1 * (s1 * s4 - s3 * s2) + s2 * (s1 * s3 - s2 * s2);
+    out[i] = b - a < 3 || Math.abs(D) < 1e-12 ? y0 / s0
+      : (y0 * (s2 * s4 - s3 * s3) - s1 * (y1 * s4 - s3 * y2) + s2 * (y1 * s3 - s2 * y2)) / D;
+  }
+  return out;
+}
+
+/** Replace single-frame jumps with the local median. Returns which samples were replaced. */
+export function rejectJumps(x, limit, reach = 3) {
+  const out = [...x], bad = new Array(x.length).fill(false);
+  for (let i = 0; i < x.length; i++) {
+    const win = x.slice(Math.max(0, i - reach), i + reach + 1);
+    if (win.length < 4) continue;
+    const m = median(win), mad = median(win.map((v) => Math.abs(v - m))) * 1.4826;
+    // A fast, steady movement also sits far from the median, so compare with both neighbours too.
+    const prev = x[i - 1], next = x[i + 1];
+    const lonely = prev === undefined || next === undefined || (Math.abs(x[i] - prev) > limit && Math.abs(x[i] - next) > limit && (x[i] - prev) * (x[i] - next) > 0);
+    if (Math.abs(x[i] - m) > Math.max(limit, 3 * mad) && lonely) { out[i] = prev !== undefined && next !== undefined ? (prev + next) / 2 : m; bad[i] = true; }
+  }
+  return { x: out, bad };
+}
+
+/** Fill weak joints from their neighbours in time, drop jumps, then smooth. */
+export function cleanTrack(frames, realFps = 60) {
+  const ok = frames.filter((f) => f.p);
+  if (ok.length < 5) return [];
+  const t = ok.map((f) => f.t), L = legLength(ok) || 0.4;
+  const out = ok.map((f) => ({ t: f.t, p: f.p.map((q) => [...q]), w: f.w ? f.w.map((q) => [...q]) : null }));
+  const gapMax = 0.25;
+  for (let j = 0; j < LANDMARKS.length; j++) {
+    const v = ok.map((f) => f.p[j][2]);
+    const half = Math.round(clamp((HANDS.has(j) ? 0.03 : 0.05) * realFps, 2, 8));
+    const channels = [['p', 0, L * 0.12], ['p', 1, L * 0.12]];
+    if (ok[0].w) channels.push(['w', 0, 0.12], ['w', 1, 0.12], ['w', 2, 0.18]);
+    for (const [key, c, limit] of channels) {
+      const raw = ok.map((f) => (f[key] ? f[key][j][c] : 0));
+      const filled = [...raw];
+      for (let i = 0; i < raw.length; i++) {
+        if (v[i] >= 0.3) continue;
+        let a = i - 1, b = i + 1;
+        while (a >= 0 && v[a] < 0.3) a--;
+        while (b < raw.length && v[b] < 0.3) b++;
+        if (a >= 0 && b < raw.length && t[b] - t[a] < gapMax) filled[i] = raw[a] + ((raw[b] - raw[a]) * (t[i] - t[a])) / (t[b] - t[a]);
+      }
+      const { x, bad } = rejectJumps(filled, limit);
+      const s = smoothTrack(t, x, v.map((q, i) => (bad[i] ? 0.1 : q)), half);
+      for (let i = 0; i < s.length; i++) out[i][key][j][c] = s[i];
+    }
+  }
+  return out;
+}
+
+/** Typical leg length in the picture. The legs stay side-on enough in both views to act as a ruler. */
+export function legLength(frames) {
+  const ls = [];
+  for (const { p } of frames) {
+    if (!p) continue;
+    for (const [h, k, a] of [[SLOT.lHip, SLOT.lKn, SLOT.lAn], [SLOT.rHip, SLOT.rKn, SLOT.rAn]]) {
+      if (Math.min(p[h][2], p[k][2], p[a][2]) > 0.4) ls.push(dist(p[h], p[k]) + dist(p[k], p[a]));
+    }
+  }
+  return ls.length ? quantile(ls, 0.6) : 0;
+}
+
+// ───────────── finding the swing ─────────────
+
+const handsOf = (f) => mid(f.p[SLOT.lWr], f.p[SLOT.rWr]);
+const chestOf = (f) => mid(f.p[SLOT.lSh], f.p[SLOT.rSh]);
+
+/** Hand height over the shoulders in leg lengths. About -0.6 at address, +0.2 at the top. Same in both views. */
+export function handHeights(frames, L = legLength(frames)) {
+  return frames.map((f) => (chestOf(f)[1] - handsOf(f)[1]) / L);
+}
+
+/**
+ * The swing is the fastest high → low → high pass of the hands.
+ * Returns frame indexes { low0, top, low, high1, end } or null.
+ */
+export function locateSwing(frames, L = legLength(frames)) {
+  if (frames.length < 8 || !L) return null;
+  const h = handHeights(frames, L), t = frames.map((f) => f.t);
+  const lo = quantile(h, 0.05), hi = quantile(h, 0.96);
+  if (hi - lo < 0.42 || hi < -0.15) return null;
+  const highAt = lo + 0.66 * (hi - lo), lowAt = lo + 0.42 * (hi - lo);
+  const runs = [];
+  for (let i = 0; i < h.length; i++) {
+    const s = h[i] >= highAt ? 'H' : h[i] <= lowAt ? 'L' : null;
+    if (!s) continue;
+    const last = runs[runs.length - 1];
+    if (last && last.s === s) last.b = i; else runs.push({ s, a: i, b: i });
+  }
+  let best = null;
+  for (let r = 1; r < runs.length; r++) {
+    const B = runs[r], A = runs[r - 1], C = runs[r + 1], P = runs[r - 2];
+    if (B.s !== 'L' || A.s !== 'H' || !C || !P) continue;
+    const peak = Math.max(...h.slice(A.a, A.b + 1));
+    let top = A.b;
+    while (top > A.a && h[top] < peak - 0.07) top--;
+    let low = B.a;
+    for (let i = B.a; i <= B.b; i++) if (h[i] < h[low]) low = i;
+    const down = t[low] - t[top], through = t[C.a] - t[A.b];
+    const speed = (h[top] - h[low]) / Math.max(1e-3, through + down * 0.5);
+    // A later swing of nearly the same speed wins: practice swings come first.
+    if (!best || speed > best.speed * 0.85) best = { speed, low0: P.a, lowEnd: P.b, top, low, high1: C.a, end: C.b };
+  }
+  return best;
+}
+
+/** Time window to look at closely, with room to spare at both ends. */
+export function swingWindow(frames) {
+  const s = locateSwing(frames);
+  if (!s) return null;
+  const t = (i) => frames[clamp(i, 0, frames.length - 1)].t;
+  const down = Math.max(t(s.low) - t(s.top), 0.12);
+  return {
+    start: Math.max(t(0), t(s.top) - down * 9), end: Math.min(t(frames.length - 1), t(s.low) + down * 6),
+    coreStart: t(s.top) - down * 0.5, coreEnd: t(s.low) + down * 0.7,
+  };
+}
+
+const firstIndex = (a, b, test) => { for (let i = a; i <= b; i++) if (test(i)) return i; return -1; };
+
+/** Pick the nine key frames. Returns { address: index, … } or null. */
+export function findPositions(track, view, hand) {
+  const L = legLength(track), s = locateSwing(track, L);
+  if (!s) return null;
+  const R = roles(hand), sign = hand === 'left' ? -1 : 1, n = track.length;
+  const t = track.map((f) => f.t), H = track.map(handsOf), h = handHeights(track, L);
+  const speed = H.map((q, i) => {
+    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+    return dist(H[a], H[b]) / L / Math.max(1e-4, t[b] - t[a]);
+  });
+
+  // Top: the slowest moment among the highest hand positions.
+  const around = [s.top];
+  for (let i = s.top; i >= s.low0 && h[i] > h[s.top] - 0.3; i--) around.push(i);
+  for (let i = s.top; i <= s.low && h[i] > h[s.top] - 0.3; i++) around.push(i);
+  const peak = Math.max(...around.map((i) => h[i]));
+  const flat = around.filter((i) => h[i] >= peak - 0.04).sort((a, b) => a - b);
+  let top = flat[0];
+  for (const i of flat) if (speed[i] <= speed[top]) top = i;
+
+  // Impact: an estimate from the hands, because the ball isn't tracked.
+  let low = Math.max(top + 1, s.low);
+  for (let i = top + 1; i < Math.min(n, s.high1 + 1); i++) if (h[i] < h[low]) low = i;
+
+  // Address: hands at rest, just before they leave for good.
+  const down = t[low] - t[top];
+  const from = firstIndex(0, top, (i) => t[i] >= t[top] - down * 9);
+  let leave = top;
+  while (leave > from && h[leave] > h[low] + 0.35 * (h[top] - h[low])) leave--;
+  let still = leave, quiet = Infinity;
+  const win = Math.max(2, Math.round((leave - from) / 12));
+  for (let i = leave; i - win >= from; i--) {
+    const m = speed.slice(i - win, i + 1).reduce((a, b) => a + b, 0) / (win + 1);
+    if (m < quiet * 0.7) { quiet = m; still = i - Math.floor(win / 2); }
+  }
+  const rest = H[still];
+  let address = still;
+  for (let i = leave; i > from; i--) if (dist(H[i], rest) / L < 0.035) { address = i; break; }
+  address = Math.min(address, top - 2);
+
+  const leadArm = (i) => track[i].p[R.LWr][1] - track[i].p[R.LSh][1]; // below zero: hands above the lead shoulder
+  const levelUp = (a, b) => {
+    let i = firstIndex(a, b, (k) => leadArm(k) <= 0);
+    if (i < 0) i = firstIndex(a, b, (k) => h[k] >= h[address] + 0.65 * (h[top] - h[address]));
+    return i;
+  };
+  const backswing = clamp(levelUp(address + 1, top), address + 2, top - 1);
+  const takeaway = clamp(firstIndex(address, backswing, (i) => h[i] >= h[address] + 0.27 * (h[backswing] - h[address])), address + 1, backswing - 1);
+  let downswing = firstIndex(top + 1, low, (i) => leadArm(i) >= 0 && h[i] < h[top] - 0.05);
+  if (downswing < 0) downswing = firstIndex(top + 1, low, (i) => h[i] <= h[low] + 0.6 * (h[top] - h[low]));
+  if (downswing < 0) downswing = Math.round((top + low) / 2);
+
+  let impact = low;
+  if (view === 'face') {
+    // The hands pass a little ahead of where they started.
+    const goal = H[address][0] * sign + 0.07 * L;
+    const c = firstIndex(downswing, Math.min(n - 1, s.high1), (i) => H[i][0] * sign >= goal);
+    if (c > 0) impact = c > downswing && Math.abs(H[c - 1][0] * sign - goal) < Math.abs(H[c][0] * sign - goal) ? c - 1 : c;
+  }
+  impact = clamp(impact, downswing + 1, n - 3);
+  downswing = Math.min(downswing, impact - 1);
+  const goalT = t[top] + 0.38 * (t[downswing] - t[top]);
+  let transition = top + 1;
+  for (let i = top + 1; i < downswing; i++) if (Math.abs(t[i] - goalT) < Math.abs(t[transition] - goalT)) transition = i;
+
+  const after = firstIndex(impact, n - 1, (i) => h[i] > h[address] + 0.75 * (h[top] - h[address]));
+  const highPart = after < 0 ? n - 1 : after;
+  let follow = firstIndex(impact + 1, highPart, (i) => h[i] >= h[impact] + 0.33 * (h[highPart] - h[impact]));
+  follow = clamp(follow < 0 ? impact + 1 : follow, impact + 1, n - 2);
+  const fastest = Math.max(...speed.slice(top, highPart + 1));
+  let finish = firstIndex(Math.max(highPart, follow + 1), n - 1, (i) => speed[i] < fastest * 0.07);
+  if (finish < 0) finish = n - 1;
+  finish = clamp(finish, follow + 1, n - 1);
+
+  return { address, takeaway, backswing, top, transition, downswing, impact, follow, finish };
+}
+
+/** Keep hand-corrected positions in order. Returns null when the move isn't possible. */
+export function movePosition(pos, name, index, count) {
+  const k = POSITIONS.indexOf(name);
+  const lo = k ? pos[POSITIONS[k - 1]] + 1 : 0;
+  const hi = k < POSITIONS.length - 1 ? pos[POSITIONS[k + 1]] - 1 : count - 1;
+  return index < lo || index > hi ? null : { ...pos, [name]: index };
+}
+
+// ───────────── timing ─────────────
+
+/**
+ * iPhones hand a web app a slowed-down copy of a slo-mo clip. A real downswing lasts about
+ * a quarter of a second, so its length in the video shows how far the clip was slowed.
+ */
+export function slowFactor(downswingSeconds) {
+  if (!(downswingSeconds > 0.6)) return 1;
+  return [4, 8].reduce((a, b) => (Math.abs(Math.log(downswingSeconds / b / 0.25)) < Math.abs(Math.log(downswingSeconds / a / 0.25)) ? b : a));
+}
+
+// ───────────── can this video be analyzed? ─────────────
+
+export const PROBLEMS = {
+  noPerson: ['No golfer found', 'The camera couldn’t pick you out in enough of the video. Film with your whole body in view against a plain background.'],
+  noSwing: ['No full swing found', 'The video needs your setup, backswing and finish. If it’s a long clip, trim it closer to one swing.'],
+  cutOff: ['Part of your body is out of frame', 'Move the phone back until your feet and head stay in view for the whole swing.'],
+  tooFar: ['You’re too small in the picture', 'Move the phone closer. You should fill most of the height of the frame.'],
+  tooDark: ['The video is too dark', 'Film in daylight or face the light. Backlighting also makes joints hard to find.'],
+  moved: ['The camera moved', 'Positions are measured against a still background. Rest the phone on a stand or your bag.'],
+  wrongView: ['This looks like the other camera angle', ''],
+  wrongHand: ['This looks like a swing from the other side', 'Check the right-handed or left-handed setting, then analyze it again.'],
+};
+
+export function checkQuality(track, pos, { view, hand, luma = 120, coverage = 1, jumps = 0, width = 10 }) {
+  const R = roles(hand), sign = hand === 'left' ? -1 : 1, L = legLength(track), out = [];
+  const add = (code, blocking, note) => out.push({ code, blocking, title: PROBLEMS[code]?.[0], text: note || PROBLEMS[code]?.[1] });
+  if (coverage < 0.6) add('noPerson', true);
+  if (luma < 38) add('tooDark', true);
+  else if (luma < 62) out.push({ code: 'dim', title: 'Low light', text: 'The picture is dim, so readings are less certain.' });
+  if (L < 0.13) add('tooFar', true);
+  else if (L < 0.2) out.push({ code: 'small', title: 'Small in frame', text: 'Standing closer to the camera would sharpen these readings.' });
+
+  const a = track[pos.address].p, swing = track.slice(pos.address, pos.finish + 1);
+  const outside = (j) => swing.filter(({ p }) => p[j][1] < 0.004 || p[j][1] > 0.996 || p[j][0] < 0.004 || p[j][0] > width - 0.004).length / swing.length;
+  const feet = Math.max(outside(R.LAn), outside(R.TAn), outside(R.LTo)), head = outside(R.nose), hands = Math.max(outside(R.LWr), outside(R.TWr));
+  if (feet > 0.15 || head > 0.15) add('cutOff', true);
+  else if (hands > 0.05) out.push({ code: 'handsOut', title: 'Hands leave the frame', text: 'Leave more room above your head and to the sides.' });
+
+  // Both ankles sliding the same way before the top means the camera moved.
+  const b = track[pos.top].p;
+  const shift = (j) => [b[j][0] - a[j][0], b[j][1] - a[j][1]];
+  const s1 = shift(R.LAn), s2 = shift(R.TAn), same = s1[0] * s2[0] + s1[1] * s2[1] > 0 ? Math.min(Math.hypot(...s1), Math.hypot(...s2)) / L : 0;
+  if (same > 0.22) add('moved', true);
+  else if (same > 0.1) out.push({ code: 'moved', title: 'The camera or your feet moved', text: 'Sideways measurements are less certain in this swing.' });
+
+  const spread = Math.abs(a[R.LSh][0] - a[R.TSh][0]) / L;
+  if (view === 'face' ? spread < 0.22 : spread > 0.3) add('wrongView', true, view === 'face' ? 'You chose face-on, but this looks filmed from down the line.' : 'You chose down the line, but this looks filmed face-on.');
+  else {
+    const top = (handsOf(track[pos.top])[0] - handsOf(track[pos.address])[0]) * sign / L;
+    const toes = (a[R.LTo][0] + a[R.TTo][0] - a[R.LHe][0] - a[R.THe][0]) * sign / L;
+    if (view === 'face' ? top > 0.15 : toes < -0.12) add('wrongHand', true);
+  }
+  if (jumps > 0.04) out.push({ code: 'others', title: 'Someone else may be in frame', text: 'Tracking jumped between people, so check the skeleton before trusting a number.' });
+  return out;
+}
+
+// ───────────── measuring ─────────────
+
+const FAST = new Set(['transition', 'downswing', 'impact', 'follow']);
+export const confidenceLevel = (c) => (c >= 0.7 ? 'high' : c >= 0.45 ? 'medium' : 'low');
+
+/** Everything a check needs to read the swing. Distances come out in inches. */
+export function makeContext(track, pos, { view, hand = 'right', heightIn = 70 }) {
+  const R = roles(hand), sign = hand === 'left' ? -1 : 1, L = legLength(track);
+  const inch = (0.491 * heightIn) / L; // hip to ankle is about 49% of height
+  const at = (name) => track[typeof name === 'number' ? name : pos[name]];
+  const pt = (name, j) => at(name).p[R[j]];
+  const hip = (n) => mid(pt(n, 'LHip'), pt(n, 'THip')), chest = (n) => mid(pt(n, 'LSh'), pt(n, 'TSh'));
+  const head = (n) => mid(pt(n, 'LEar'), pt(n, 'TEar')), hands = (n) => mid(pt(n, 'LWr'), pt(n, 'TWr'));
+  const along = (a, b) => (b[0] - a[0]) * sign * inch; // toward the target face-on, toward the ball down the line
+  const world = (n, j) => at(n).w?.[R[j]];
+  return { track, pos, R, sign, L, inch, view, at, pt, hip, chest, head, hands, along, world, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
+}
+
+/** Score one value against its range. Returns good, work or issue, and how far outside in margins. */
+export function judge(value, [lo, hi], margin) {
+  const miss = value < lo ? value - lo : value > hi ? value - hi : 0;
+  const severity = Math.abs(miss) / margin;
+  return { status: severity === 0 ? 'good' : severity <= 1 ? 'work' : 'issue', severity, side: miss < 0 ? 'low' : miss > 0 ? 'high' : null };
+}
+
+export function measure(track, pos, opts) {
+  const { view, realFps = 60, quality = [], corrected = {}, timing } = opts;
+  const c = makeContext(track, pos, opts);
+  const soft = quality.reduce((k, q) => k * ({ dim: 0.8, small: 0.8, moved: 0.75, handsOut: 0.85, others: 0.7 }[q.code] || 1), 1);
+  const rate = realFps >= 200 ? 1 : realFps >= 100 ? 0.97 : realFps >= 50 ? 0.9 : 0.6;
+  const results = [];
+  for (const d of CHECKS) {
+    if (d.view !== view) continue;
+    let value;
+    try { value = d.value(c); } catch { value = NaN; }
+    if (!Number.isFinite(value)) continue;
+    const i = pos[d.position], near = [i - 1, i, i + 1].filter((k) => track[k]);
+    const seen = Math.min(...d.joints.map((j) => near.reduce((s, k) => s + track[k].p[c.R[j]][2], 0) / near.length));
+    if (seen < 0.3) continue;
+    let conf = d.cap * clamp((seen - 0.2) / 0.5, 0.2, 1) * soft;
+    if (FAST.has(d.position) && !corrected[d.position]) conf *= rate;
+    if (d.needsRate && realFps < d.needsRate) conf = Math.min(conf, 0.4);
+    if (d.doubt) conf *= d.doubt(c);
+    results.push({ id: d.id, position: d.position, value, conf, level: confidenceLevel(conf), ...judge(value, d.range, d.margin) });
+  }
+  return { results, tempo: tempo(track, pos, timing), statuses: statuses(results), priorities: rank(results) };
+}
+
+/** Worst confident reading in each position. 'unsure' when nothing there can be trusted. */
+export function statuses(results) {
+  const order = { good: 1, work: 2, issue: 3 }, out = {};
+  for (const p of POSITIONS) {
+    const sure = results.filter((r) => r.position === p && r.level !== 'low');
+    out[p] = sure.length ? sure.reduce((a, r) => (order[r.status] > order[a] ? r.status : a), 'good') : 'unsure';
+  }
+  return out;
+}
+
+/** Top three: how far off, how much it matters, how sure we are. Earlier causes edge out later symptoms. */
+export function rank(results) {
+  const seen = new Set();
+  return results
+    .filter((r) => r.status !== 'good' && r.level !== 'low')
+    .map((r) => {
+      const d = CHECKS.find((k) => k.id === r.id);
+      return { id: r.id, family: d.family, score: Math.min(r.severity, 2.5) * d.weight * r.conf * (1.16 - 0.02 * POSITIONS.indexOf(r.position)) };
+    })
+    .sort((a, b) => b.score - a.score)
+    .filter((r) => !seen.has(r.family) && seen.add(r.family))
+    .slice(0, 3)
+    .map((r) => r.id);
+}
+
+/** Backswing time over downswing time. The ratio survives slow motion as long as the whole swing was slowed. */
+export function tempo(track, pos, { slow = 1, mixed = false } = {}) {
+  const t = (p) => track[pos[p]].t / slow;
+  const back = t('top') - t('address'), down = t('impact') - t('top');
+  return { ratio: back / down, back, down, level: mixed ? 'low' : 'medium' };
+}
+
+// ───────────── the whole thing ─────────────
+
+/**
+ * raw: frames from the pose model. opts: { view, hand, heightIn, width, srcFps, luma, coverage }.
+ * Returns { ok, problems, … }. `ok` is false when the video shouldn't be judged.
+ */
+export function analyze(raw, opts) {
+  const fail = (code) => ({ ok: false, problems: [{ code, blocking: true, title: PROBLEMS[code][0], text: PROBLEMS[code][1] }] });
+  const seen = raw.filter((f) => f.p);
+  const coverage = raw.length ? seen.length / raw.length : 0;
+  if (seen.length < 12 || coverage < 0.5) return fail('noPerson');
+  const rough = locateSwing(seen);
+  if (!rough) return fail('noSwing');
+  const slow = slowFactor(seen[rough.low].t - seen[rough.top].t), realFps = (opts.srcFps || 60) * slow;
+  const L = legLength(seen);
+  let jumps = 0;
+  for (let i = 1; i < seen.length; i++) if (seen[i].t - seen[i - 1].t < 0.2 && dist(mid(seen[i].p[9], seen[i].p[10]), mid(seen[i - 1].p[9], seen[i - 1].p[10])) > L * 0.45) jumps++;
+
+  const scaled = seen.map((f) => ({ ...f, t: f.t / slow }));
+  const sampled = 1 / Math.max(1e-3, median(scaled.slice(1).map((f, i) => f.t - scaled[i].t)));
+  const track = cleanTrack(scaled, sampled).map((f, i) => ({ ...f, t: seen[i].t }));
+  const pos = findPositions(track, opts.view, opts.hand);
+  if (!pos) return fail('noSwing');
+  const problems = checkQuality(track, pos, { ...opts, coverage, jumps: jumps / seen.length });
+  if (realFps < 45) problems.push({ code: 'slowVideo', title: 'Low frame rate', text: 'At 30 frames a second the downswing is only a few frames. Film in Slo-mo for better readings.' });
+  const timing = { slow, mixed: slow > 1 };
+  return { ok: !problems.some((p) => p.blocking), problems, track, pos, timing, realFps, ...measure(track, pos, { ...opts, realFps, quality: problems, timing }) };
+}
+
+// ───────────── watching for a swing live ─────────────
+
+/** Feed it poses as they arrive. States: search → partial → settle → ready → swing → done. */
+export class SwingWatcher {
+  constructor() { this.reset(); }
+  reset() { this.state = 'search'; this.hist = []; this.since = 0; this.fast = 0; }
+  push(t, p, width) {
+    const go = (s) => { if (this.state !== s) { this.state = s; this.since = t; } return this.state; };
+    if (!p) return t - (this.lastSeen ?? -9) > 0.8 && this.state !== 'swing' ? go('search') : this.finishIfDue(t, go);
+    this.lastSeen = t;
+    const f = { p }, L = legLength([f]) || this.L;
+    if (!L) return this.state === 'swing' ? this.finishIfDue(t, go) : go('partial');
+    this.L = this.L ? this.L * 0.8 + L * 0.2 : L;
+    const H = handsOf(f), h = (chestOf(f)[1] - H[1]) / this.L;
+    this.hist.push({ t, H, h });
+    while (this.hist.length && this.hist[0].t < t - 0.6) this.hist.shift();
+    const prev = this.hist[this.hist.length - 2];
+    const speed = prev ? dist(H, prev.H) / this.L / Math.max(0.01, t - prev.t) : 0;
+
+    if (this.state === 'swing') {
+      if (h > -0.2) this.wentHigh = true;
+      if (this.wentHigh && speed > 3.2) this.fast = this.fast || t;
+      return this.finishIfDue(t, go);
+    }
+    const inFrame = [0, 13, 14, 17, 18].every((j) => p[j][1] > 0.01 && p[j][1] < 0.99 && p[j][0] > 0.01 && p[j][0] < width - 0.01);
+    if (!inFrame) return go('partial');
+    const move = Math.max(...this.hist.map((q) => dist(q.H, H))) / this.L;
+    const quiet = this.hist.length > 3 && t - this.hist[0].t > 0.42 && move < 0.07 && h < -0.36;
+    if (this.state === 'ready') {
+      if (h > -0.32 || (move > 0.3 && speed > 0.8)) { this.fast = 0; this.wentHigh = false; return go('swing'); }
+      return this.state;
+    }
+    return go(quiet ? 'ready' : 'settle');
+  }
+  finishIfDue(t, go) {
+    if (this.state !== 'swing') return this.state;
+    if (this.fast && t - this.fast > 1.1) return go('done');
+    if (t - this.since > 5) return go('settle'); // walked off or put the club down
+    return this.state;
+  }
+}
