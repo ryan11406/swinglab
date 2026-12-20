@@ -39,6 +39,64 @@ export async function seek(v, t) {
 }
 
 /** Frames a second, measured from the video itself by playing a little of it slowly. */
+const STANDARD_FPS = [24, 25, 30, 48, 50, 60, 100, 120, 240];
+const nearestFps = (fps) => STANDARD_FPS.reduce((a, b) => (Math.abs(Math.log(b / fps)) < Math.abs(Math.log(a / fps)) ? b : a));
+
+/**
+ * The frame rate written in the video file itself (MP4 or MOV): each frame's duration from the video track's
+ * sample table. Exact, and doesn't depend on how smoothly the phone plays the clip. Null if it can't be read,
+ * for example a live recording, which stores its timing differently.
+ */
+export async function containerFps(blob) {
+  const read = async (at, n) => new DataView(await blob.slice(at, Math.min(blob.size, at + n)).arrayBuffer());
+  // Top-level boxes: find moov without loading the video data.
+  let at = 0, moov = null;
+  while (at + 8 <= blob.size) {
+    const h = await read(at, 16);
+    let size = h.getUint32(0), head = 8;
+    const type = String.fromCharCode(h.getUint8(4), h.getUint8(5), h.getUint8(6), h.getUint8(7));
+    if (size === 1) { size = Number(h.getBigUint64(8)); head = 16; } else if (size === 0) size = blob.size - at;
+    if (size < head) return null;
+    if (type === 'moov') { if (size > 64e6) return null; moov = await read(at, size); break; }
+    at += size;
+  }
+  if (!moov) return null;
+  const boxes = (dv, from, to) => {
+    const out = [];
+    for (let i = from; i + 8 <= to;) {
+      let size = dv.getUint32(i), head = 8;
+      const type = String.fromCharCode(dv.getUint8(i + 4), dv.getUint8(i + 5), dv.getUint8(i + 6), dv.getUint8(i + 7));
+      if (size === 1) { size = Number(dv.getBigUint64(i + 8)); head = 16; } else if (size === 0) size = to - i;
+      if (size < head || i + size > to) break;
+      out.push({ type, start: i + head, end: i + size });
+      i += size;
+    }
+    return out;
+  };
+  const child = (dv, box, type) => boxes(dv, box.start, box.end).find((b) => b.type === type);
+  for (const trak of boxes(moov, 8, moov.byteLength).filter((b) => b.type === 'trak')) {
+    const mdia = child(moov, trak, 'mdia'); if (!mdia) continue;
+    const hdlr = child(moov, mdia, 'hdlr'), mdhd = child(moov, mdia, 'mdhd');
+    if (!hdlr || !mdhd) continue;
+    const kind = String.fromCharCode(...[0, 1, 2, 3].map((k) => moov.getUint8(hdlr.start + 8 + k)));
+    if (kind !== 'vide') continue;
+    const timescale = moov.getUint8(mdhd.start) === 1 ? moov.getUint32(mdhd.start + 20) : moov.getUint32(mdhd.start + 12);
+    const stts = child(moov, child(moov, child(moov, mdia, 'minf') || { start: 0, end: 0 }, 'stbl') || { start: 0, end: 0 }, 'stts');
+    if (!stts || !timescale) return null;
+    // The most common frame duration wins: phones vary it slightly now and then.
+    const n = moov.getUint32(stts.start + 4), tally = new Map();
+    for (let k = 0; k < n && k < 5000; k++) {
+      const count = moov.getUint32(stts.start + 8 + k * 8), delta = moov.getUint32(stts.start + 12 + k * 8);
+      if (delta) tally.set(delta, (tally.get(delta) || 0) + count);
+    }
+    if (!tally.size) return null;
+    const delta = [...tally].sort((x, y) => y[1] - x[1])[0][0];
+    return nearestFps(timescale / delta);
+  }
+  return null;
+}
+
+/** Frame rate by timing playback, for clips whose file doesn't say. */
 export async function measureFps(v) {
   if (!v.requestVideoFrameCallback) return 60;
   const times = [];
@@ -47,12 +105,13 @@ export async function measureFps(v) {
   v.requestVideoFrameCallback(tick);
   await seek(v, Math.min(v.duration * 0.3, 1));
   v.playbackRate = 0.25;
-  try { await v.play(); await wait(700); } catch { /* leave it at the default */ }
+  try { await v.play(); await wait(1200); } catch { /* leave it at the default */ }
   v.pause(); v.playbackRate = 1; on = false;
-  const gaps = times.slice(1).map((t, i) => t - times[i]).filter((d) => d > 1e-4 && d < 0.2);
+  const gaps = times.slice(1).map((t, i) => t - times[i]).filter((d) => d > 1e-4 && d < 0.2).sort((x, y) => x - y);
   if (gaps.length < 4) return 60;
-  const fps = 1 / median(gaps);
-  return [24, 25, 30, 48, 50, 60, 100, 120, 240].reduce((a, b) => (Math.abs(Math.log(b / fps)) < Math.abs(Math.log(a / fps)) ? b : a));
+  // A busy phone skips frames, which doubles some gaps. The true frame gap is the shortest one that keeps turning up.
+  const fps = 1 / gaps[Math.floor(gaps.length * 0.2)];
+  return nearestFps(fps);
 }
 
 const brightness = (canvas, small) => {
@@ -84,7 +143,7 @@ export async function scanClip(blob, { range, step = () => {}, stopped = () => f
     await startPose();
     const { canvas, look, width } = reader(clip), small = document.createElement('canvas');
     const stop = () => { if (stopped()) throw Object.assign(new Error('Stopped'), { stopped: true }); };
-    const fps = await measureFps(v);
+    const fps = (await containerFps(blob).catch(() => null)) || await measureFps(v);
     const a = clamp(range?.[0] ?? 0, 0, clip.duration), b = clamp(range?.[1] ?? clip.duration, a, clip.duration);
     // Close enough together to catch a real-speed downswing, few enough that a long range session stays quick.
     const gap = clamp((b - a) / 300, 1 / 15, 1 / 8), coarse = [], lumas = [];
@@ -278,7 +337,7 @@ export async function testCamera(video) {
 export async function testClip(blob) {
   const clip = await openClip(blob), v = clip.video, c = document.createElement('canvas');
   try {
-    const fps = await measureFps(v), x = c.getContext('2d', { willReadFrequently: true });
+    const fps = (await containerFps(blob).catch(() => null)) || await measureFps(v), x = c.getContext('2d', { willReadFrequently: true });
     c.width = 96; c.height = Math.round((96 * clip.height) / clip.width);
     let prev = null, same = 0; const n = Math.min(60, Math.floor(clip.duration * fps * 0.4)), from = Math.floor(clip.duration * fps * 0.35);
     for (let k = 0; k < n; k++) {
