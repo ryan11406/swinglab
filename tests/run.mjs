@@ -188,3 +188,15 @@ test('poses survive being packed for storage', () => {
   assert.equal(back.length, 5);
   assert.ok(Math.abs(back[3].p[7][0] - frames[3].p[7][0]) < 1e-6 && Math.abs(back[3].w[9][2] - frames[3].w[9][2]) < 1e-6);
 });
+
+test('small in the picture but well tracked: analyzed, with a note', () => {
+  const { r } = run({ view: 'dtl', scale: 0.13, noise: 0.0005 });
+  assert.ok(r.ok, JSON.stringify(r.problems));
+  assert.ok(r.problems.some((p) => p.code === 'small'));
+  assert.ok(r.detect.size > 0.09 && r.detect.size < 0.13);
+});
+test('small and poorly tracked: refused', () => {
+  const { r } = run({ view: 'face', scale: 0.13, hide: () => 0.45 });
+  assert.equal(r.ok, false);
+  assert.ok(r.problems.some((p) => p.code === 'tooFar'));
+});

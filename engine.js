@@ -344,7 +344,7 @@ export const PROBLEMS = {
   noPerson: ['No golfer found', 'The camera couldn’t pick you out in enough of the video. Film with your whole body in view against a plain background.'],
   noSwing: ['No full swing found', 'The video needs your setup, backswing and finish. If it’s a long clip, trim it closer to one swing.'],
   cutOff: ['Part of your body is out of frame', 'Move the phone back until your feet and head stay in view for the whole swing.'],
-  tooFar: ['You’re too small in the picture', 'Move the phone closer. You should fill most of the height of the frame.'],
+  tooFar: ['You’re too small in the picture', 'At this size your joints couldn’t be tracked clearly. Move the phone closer, or use the 1× lens instead of 0.5×. Your whole body should fill about half the height of the frame or more.'],
   tooDark: ['The video is too dark', 'Film in daylight or face the light. Backlighting also makes joints hard to find.'],
   moved: ['The camera moved', 'Positions are measured against a still background. Rest the phone on a stand or your bag.'],
   wrongView: ['This looks like the other camera angle', ''],
@@ -357,8 +357,12 @@ export function checkQuality(track, pos, { view, hand, luma = 120, coverage = 1,
   if (coverage < 0.6) add('noPerson', true);
   if (luma < 38) add('tooDark', true);
   else if (luma < 62) out.push({ code: 'dim', title: 'Low light', text: 'The picture is dim, so readings are less certain.' });
-  if (L < 0.13) add('tooFar', true);
-  else if (L < 0.2) out.push({ code: 'small', title: 'Small in frame', text: 'Standing closer to the camera would sharpen these readings.' });
+  // Size alone doesn't decide: a small golfer the model still tracks well is analyzed, with lower confidence.
+  // Only refuse when you're small AND the joints weren't seen clearly, or so small nothing can be trusted.
+  const swingFrames = track.slice(pos.address, pos.finish + 1), key = [R.LSh, R.TSh, R.LHip, R.THip, R.LKn, R.TKn, R.LAn, R.TAn];
+  const clear = median(swingFrames.map(({ p }) => median(key.map((j) => p[j][2]))));
+  if (L < 0.07 || (L < 0.13 && clear < 0.6)) add('tooFar', true);
+  else if (L < 0.2) out.push({ code: 'small', title: 'Small in frame', text: L < 0.13 ? 'You’re small in the picture, so these readings are less certain. Standing closer, or using the 1× lens instead of 0.5×, would sharpen them.' : 'Standing closer to the camera would sharpen these readings.' });
 
   const a = track[pos.address].p, swing = track.slice(pos.address, pos.finish + 1);
   const outside = (j) => swing.filter(({ p }) => p[j][1] < 0.004 || p[j][1] > 0.996 || p[j][0] < 0.004 || p[j][0] > width - 0.004).length / swing.length;
@@ -559,7 +563,9 @@ export function analyze(raw, opts) {
   const problems = checkQuality(track, pos, { ...opts, coverage, jumps: jumps / seen.length });
   if (realFps < 45) problems.push({ code: 'slowVideo', title: 'Low frame rate', text: 'At 30 frames a second the downswing is only a few frames. Film in Slo-mo for better readings.' });
   const timing = { slow, mixed: slow > 1 };
-  return { ok: !problems.some((p) => p.blocking), problems, track, pos, timing, realFps, ...measure(track, pos, { ...opts, realFps, quality: problems, timing }) };
+  const m = measure(track, pos, { ...opts, realFps, quality: problems, timing });
+  m.detect.size = +legLength(track).toFixed(3); // leg length in picture heights
+  return { ok: !problems.some((p) => p.blocking), problems, track, pos, timing, realFps, ...m };
 }
 
 // ───────────── watching for a swing live ─────────────
