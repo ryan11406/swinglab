@@ -139,7 +139,12 @@ export function legLength(frames) {
 
 // ───────────── finding the swing ─────────────
 
-const handsOf = (f) => mid(f.p[SLOT.lWr], f.p[SLOT.rWr]);
+/** Where the hands are. When one wrist is hidden behind the other, trust the one the camera can see. */
+export function bestOf(a, b) {
+  const wa = Math.max(0.02, (a[2] ?? 1) - 0.15) ** 2, wb = Math.max(0.02, (b[2] ?? 1) - 0.15) ** 2, k = wa / (wa + wb);
+  return [a[0] * k + b[0] * (1 - k), a[1] * k + b[1] * (1 - k), Math.max(a[2] ?? 1, b[2] ?? 1)];
+}
+const handsOf = (f) => bestOf(f.p[SLOT.lWr], f.p[SLOT.rWr]);
 const chestOf = (f) => mid(f.p[SLOT.lSh], f.p[SLOT.rSh]);
 
 /** Hand height over the shoulders in leg lengths. About -0.6 at address, +0.2 at the top. Same in both views. */
@@ -148,15 +153,16 @@ export function handHeights(frames, L = legLength(frames)) {
 }
 
 /**
- * The swing is the fastest high → low → high pass of the hands.
- * Returns frame indexes { low0, top, low, high1, end } or null.
+ * Every full high → low → high pass of the hands, fastest first is not implied: in time order.
+ * Each is frame indexes { low0, top, low, high1, end, speed }.
  */
-export function locateSwing(frames, L = legLength(frames)) {
-  if (frames.length < 8 || !L) return null;
+export function locateSwings(frames, L = legLength(frames)) {
+  if (frames.length < 8 || !L) return [];
   const h = handHeights(frames, L), t = frames.map((f) => f.t);
   const lo = quantile(h, 0.05), hi = quantile(h, 0.96);
-  if (hi - lo < 0.42 || hi < -0.15) return null;
-  const highAt = lo + 0.66 * (hi - lo), lowAt = lo + 0.42 * (hi - lo);
+  if (hi - lo < 0.42 || hi < -0.15) return [];
+  // A high finish can sit well above the top of the backswing, so cap the span the thresholds are drawn from.
+  const span = Math.min(hi - lo, 0.95), highAt = lo + 0.66 * span, lowAt = lo + 0.42 * span;
   const runs = [];
   for (let i = 0; i < h.length; i++) {
     const s = h[i] >= highAt ? 'H' : h[i] <= lowAt ? 'L' : null;
@@ -164,7 +170,7 @@ export function locateSwing(frames, L = legLength(frames)) {
     const last = runs[runs.length - 1];
     if (last && last.s === s) last.b = i; else runs.push({ s, a: i, b: i });
   }
-  let best = null;
+  const all = [];
   for (let r = 1; r < runs.length; r++) {
     const B = runs[r], A = runs[r - 1], C = runs[r + 1], P = runs[r - 2];
     if (B.s !== 'L' || A.s !== 'H' || !C || !P) continue;
@@ -175,10 +181,41 @@ export function locateSwing(frames, L = legLength(frames)) {
     for (let i = B.a; i <= B.b; i++) if (h[i] < h[low]) low = i;
     const down = t[low] - t[top], through = t[C.a] - t[A.b];
     const speed = (h[top] - h[low]) / Math.max(1e-3, through + down * 0.5);
-    // A later swing of nearly the same speed wins: practice swings come first.
-    if (!best || speed > best.speed * 0.85) best = { speed, low0: P.a, lowEnd: P.b, top, low, high1: C.a, end: C.b };
+    all.push({ speed, low0: P.a, lowEnd: P.b, top, low, high1: C.a, end: C.b });
   }
+  return all;
+}
+
+/** The swing to analyze. A later swing of nearly the same speed wins: practice swings come first. */
+export function locateSwing(frames, L = legLength(frames)) {
+  let best = null;
+  for (const s of locateSwings(frames, L)) if (!best || s.speed > best.speed * 0.85) best = s;
   return best;
+}
+
+/**
+ * Real swings in a clip, as time windows to analyze, each with a second or so either side.
+ * Slower passes (waggles, practice swings well below full speed) are left out.
+ */
+export function findSwings(frames) {
+  const seen = frames.filter((f) => f.p);
+  const all = locateSwings(seen);
+  if (!all.length) return [];
+  const fast = Math.max(...all.map((s) => s.speed));
+  const keep = all.filter((s) => s.speed >= fast * 0.55);
+  const t = (i) => seen[clamp(i, 0, seen.length - 1)].t;
+  const out = keep.map((s) => {
+    const down = Math.max(t(s.low) - t(s.top), 0.12);
+    return { top: t(s.top), impact: t(s.low), start: t(s.top) - down * 9, end: t(s.low) + down * 6, coreStart: t(s.top) - down * 0.5, coreEnd: t(s.low) + down * 0.7, speed: s.speed / fast };
+  });
+  // Neighbouring swings share the gap between them.
+  for (let i = 1; i < out.length; i++) {
+    const cut = (out[i - 1].impact + out[i].top) / 2;
+    out[i - 1].end = Math.min(out[i - 1].end, cut); out[i].start = Math.max(out[i].start, cut);
+  }
+  const t0 = seen[0].t, t1 = seen[seen.length - 1].t;
+  for (const w of out) { w.start = Math.max(t0, w.start); w.end = Math.min(t1, w.end); }
+  return out;
 }
 
 /** Time window to look at closely, with room to spare at both ends. */
@@ -242,7 +279,17 @@ export function findPositions(track, view, hand) {
     return i;
   };
   const backswing = clamp(levelUp(address + 1, top), address + 2, top - 1);
-  const takeaway = clamp(firstIndex(address, backswing, (i) => h[i] >= h[address] + 0.27 * (h[backswing] - h[address])), address + 1, backswing - 1);
+  // Takeaway: shaft about level, hands about a quarter of the way up to lead-arm-level.
+  let takeaway = clamp(firstIndex(address, backswing, (i) => h[i] >= h[address] + 0.27 * (h[backswing] - h[address])), address + 1, backswing - 1);
+  // Down the line the trail wrist often hides behind the lead hand here. If the hands are hard to see,
+  // move a frame or two to where they're clearest. The takeaway is slow, so the numbers barely change.
+  const handSeen = (i) => Math.max(track[i].p[SLOT.lWr][2], track[i].p[SLOT.rWr][2]);
+  const nudge = Math.max(1, Math.round((backswing - address) * 0.08));
+  if (handSeen(takeaway) < 0.6) {
+    let bestI = takeaway;
+    for (let i = Math.max(address + 1, takeaway - nudge); i <= Math.min(backswing - 1, takeaway + nudge); i++) if (handSeen(i) > handSeen(bestI) + 0.05) bestI = i;
+    takeaway = bestI;
+  }
   let downswing = firstIndex(top + 1, low, (i) => leadArm(i) >= 0 && h[i] < h[top] - 0.05);
   if (downswing < 0) downswing = firstIndex(top + 1, low, (i) => h[i] <= h[low] + 0.6 * (h[top] - h[low]));
   if (downswing < 0) downswing = Math.round((top + low) / 2);
@@ -343,16 +390,61 @@ const FAST = new Set(['transition', 'downswing', 'impact', 'follow']);
 export const confidenceLevel = (c) => (c >= 0.7 ? 'high' : c >= 0.45 ? 'medium' : 'low');
 
 /** Everything a check needs to read the swing. Distances come out in inches. */
-export function makeContext(track, pos, { view, hand = 'right', heightIn = 70 }) {
+export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, width = 9 / 16 }) {
   const R = roles(hand), sign = hand === 'left' ? -1 : 1, L = legLength(track);
   const inch = (0.491 * heightIn) / L; // hip to ankle is about 49% of height
   const at = (name) => track[typeof name === 'number' ? name : pos[name]];
   const pt = (name, j) => at(name).p[R[j]];
   const hip = (n) => mid(pt(n, 'LHip'), pt(n, 'THip')), chest = (n) => mid(pt(n, 'LSh'), pt(n, 'TSh'));
-  const head = (n) => mid(pt(n, 'LEar'), pt(n, 'TEar')), hands = (n) => mid(pt(n, 'LWr'), pt(n, 'TWr'));
+  const head = (n) => mid(pt(n, 'LEar'), pt(n, 'TEar')), hands = (n) => bestOf(pt(n, 'LWr'), pt(n, 'TWr'));
   const along = (a, b) => (b[0] - a[0]) * sign * inch; // toward the target face-on, toward the ball down the line
   const world = (n, j) => at(n).w?.[R[j]];
-  return { track, pos, R, sign, L, inch, view, at, pt, hip, chest, head, hands, along, world, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
+
+  /**
+   * Signed distance of a point from the plane line, in inches, as seen down the line.
+   * The line runs from the hands at address up through the trail shoulder at address.
+   * Positive is above the line (toward the ball: steep, "over the top"), negative below it (flat, from the inside).
+   */
+  const fromPlane = (q) => {
+    const A = hands('address'), B = pt('address', 'TSh');
+    const ux = B[0] - A[0], uy = B[1] - A[1], n = Math.hypot(ux, uy) || 1;
+    const cross = (ux * (q[1] - A[1]) - uy * (q[0] - A[0])) / n;
+    // Which side is "above": the side a point toward the ball falls on.
+    const ref = ux * 0 - uy * sign;
+    return (Math.sign(ref) || 1) * cross * inch;
+  };
+
+  /**
+   * Aim of a body line at address, seen down the line, in degrees. 0 is parallel to the camera's line of sight,
+   * which is the aim line when the phone sits behind you on it. Positive is open (pointing left of the aim line
+   * for a right-handed golfer), negative is closed.
+   * Perspective is undone using the 3D depth of each end, assuming a standard phone lens.
+   */
+  const FOCAL = 1.0; // the phone's lens, in picture heights. Main camera in portrait.
+  const aimOf = (n, lead, trail) => {
+    const a = at(n), wl = lead(a.w), wt = trail(a.w), pl = lead(a.p), pq = trail(a.p);
+    if (!wl || !wt) return NaN;
+    const metresPer = (inch * 0.0254), D = FOCAL * metresPer, cx = width / 2;
+    const flat = (q, w) => cx + (q[0] - cx) * (D + w[2]) / D; // as if at the hips' depth
+    const across = -sign * (flat(pl, wl) - flat(pq, wt)) * metresPer; // positive: lead end further from the ball
+    const len = Math.hypot(wl[0] - wt[0], wl[2] - wt[2], (wl[1] - wt[1]) * 0.3);
+    return len > 0.05 ? deg(Math.asin(clamp(across / len, -1, 1))) : NaN;
+  };
+  const jw = (j) => (q) => q?.[R[j]];
+  const avg = (u, v) => [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2, (u[2] + v[2]) / 2];
+  const footMid = (side) => (q) => q && avg(q[R[side + 'He']], q[R[side + 'To']]);
+  // Read over the still moment before the swing starts, not one frame: steadier, and never mid-takeaway.
+  const settled = (lead, trail) => {
+    const i = pos.address, t0 = track[i].t, vals = [];
+    for (let k = i; k >= 0 && t0 - track[k].t <= 0.4; k--) { const v = aimOf(k, lead, trail); if (Number.isFinite(v)) vals.push(v); }
+    return vals.length ? median(vals) : NaN;
+  };
+  const aim = {
+    feet: () => settled(footMid('L'), footMid('T')),
+    hips: () => settled(jw('LHip'), jw('THip')),
+    shoulders: () => settled(jw('LSh'), jw('TSh')),
+  };
+  return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, along, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
 }
 
 /** Score one value against its range. Returns good, work or issue, and how far outside in margins. */
@@ -374,7 +466,8 @@ export function measure(track, pos, opts) {
     try { value = d.value(c); } catch { value = NaN; }
     if (!Number.isFinite(value)) continue;
     const i = pos[d.position], near = [i - 1, i, i + 1].filter((k) => track[k]);
-    const seen = Math.min(...d.joints.map((j) => near.reduce((s, k) => s + track[k].p[c.R[j]][2], 0) / near.length));
+    const vis = (k, j) => Math.max(...j.split('|').map((x) => track[k].p[c.R[x]][2]));
+    const seen = Math.min(...d.joints.map((j) => near.reduce((s, k) => s + vis(k, j), 0) / near.length));
     if (seen < 0.3) continue;
     let conf = d.cap * clamp((seen - 0.2) / 0.5, 0.2, 1) * soft;
     if (FAST.has(d.position) && !corrected[d.position]) conf *= rate;
@@ -382,7 +475,7 @@ export function measure(track, pos, opts) {
     if (d.doubt) conf *= d.doubt(c);
     results.push({ id: d.id, position: d.position, value, conf, level: confidenceLevel(conf), ...judge(value, d.range, d.margin) });
   }
-  return { results, tempo: tempo(track, pos, timing), statuses: statuses(results), priorities: rank(results) };
+  return { results, tempo: tempo(track, pos, { ...timing, inch: c.inch, realFps }), statuses: statuses(results), priorities: rank(results), detect: detectNotes(track, pos, c.R) };
 }
 
 /** Worst confident reading in each position. 'unsure' when nothing there can be trusted. */
@@ -411,10 +504,33 @@ export function rank(results) {
 }
 
 /** Backswing time over downswing time. The ratio survives slow motion as long as the whole swing was slowed. */
-export function tempo(track, pos, { slow = 1, mixed = false } = {}) {
+export function tempo(track, pos, { slow = 1, mixed = false, inch, realFps = 60 } = {}) {
   const t = (p) => track[pos[p]].t / slow;
   const back = t('top') - t('address'), down = t('impact') - t('top');
-  return { ratio: back / down, back, down, level: mixed ? 'low' : 'medium' };
+  // Hand speed: the fastest the hands move between the top and impact. Hands, not the clubhead.
+  let handMph = null;
+  if (inch && realFps >= 100 && !mixed) {
+    let top = 0;
+    for (let i = pos.top + 1; i <= pos.impact; i++) {
+      const a = handsOf(track[i - 1]), b = handsOf(track[i]), dt = (track[i].t - track[i - 1].t) / slow;
+      if (dt > 0) top = Math.max(top, (dist(a, b) * inch) / dt);
+    }
+    handMph = top ? top / 17.6 : null; // inches a second to miles an hour
+  }
+  return { ratio: back / down, back, down, handMph, level: mixed ? 'low' : 'medium' };
+}
+
+/**
+ * How clearly each position was seen, kept with the swing so failures can be traced later.
+ * hands: how visible the best wrist was. body: the weakest of shoulders and hips.
+ */
+export function detectNotes(track, pos, R) {
+  const out = {};
+  for (const p of POSITIONS) {
+    const f = track[pos[p]].p, v = (j) => f[R[j]][2];
+    out[p] = { hands: +Math.max(v('LWr'), v('TWr')).toFixed(2), trail: +v('TWr').toFixed(2), body: +Math.min(v('LSh'), v('TSh'), v('LHip'), v('THip')).toFixed(2) };
+  }
+  return out;
 }
 
 // ───────────── the whole thing ─────────────

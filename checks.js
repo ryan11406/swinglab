@@ -34,12 +34,20 @@ const DRILLS = {
   headcover: ['Headcover outside the ball', 'Place a headcover just outside and behind the ball. Swing down without touching it, so your hands drop before they move out.'],
   backToTarget: ['Keep your back to the target', 'From the top, start your arms down while your back still faces the target. Rehearse it slowly three times before each shot.'],
   trailTray: ['Waiter’s tray', 'Stop at the top and check that your trail palm faces up, as if holding a tray, and your lead arm lies across your shoulders.'],
+  trainTracks: ['Train tracks', 'Lay one alignment stick on the ground pointing at your target, outside the ball, and a second one parallel to it along your toes. Set the clubface to the outer stick first, then your feet to the inner one.'],
+  clubOnBody: ['Club across the body', 'At address, hold a club across your thighs, then your hips, then your chest. Each time it should point parallel to the stick at your toes, not at the target.'],
+  stickAtTarget: ['Look from behind', 'Before each shot, stand behind the ball and pick a spot a foot in front of it on your line. Aim the clubface over that spot, then build your stance square to the face.'],
+  wideTake: ['Low and wide', 'Put a ball a foot behind your clubhead. Start back by pushing it away along the ground with the club, with your chest and arms moving together.'],
+  pocket: ['Elbow to pocket', 'From the top, feel your trail elbow drop toward your trail pocket before you turn. Rehearse it slowly, then swing.'],
+  separation: ['Hips stay, shoulders go', 'Hold a club across your hips with your hands. Turn your shoulders as far as you can while the club stays pointing almost at the ball.'],
+  stayDown: ['Brush the ground', 'Make half swings that brush the grass after the ball, holding your knee flex until the club is past your trail foot.'],
 };
 const d = (...ids) => ids.map((i) => ({ name: DRILLS[i][0], how: DRILLS[i][1] }));
 export const ALL_DRILLS = DRILLS;
 
 const bendDTL = (c, n) => c.leanFromVertical(c.hip(n), c.chest(n), c.sign);
 const turned = (c, n, a, b) => c.wrap(c.turnFaceOn(c.world(n, a), c.world(n, b), c.sign) - c.turnFaceOn(c.world('address', a), c.world('address', b), c.sign));
+const HANDS = 'LWr|TWr'; // either wrist will do: one often hides behind the other
 const SH = ['LSh', 'TSh'], HIP = ['LHip', 'THip'], LEAD = ['LSh', 'LEl', 'LWr'], WR = ['LWr', 'TWr'], EAR = ['LEar', 'TEar'];
 
 // The picture gives a second opinion on turn: shoulders look narrower as they turn. Disagreement lowers confidence.
@@ -133,6 +141,15 @@ export const CHECKS = [
     lowDrills: d('clubShoulders', 'trailInside'), highDrills: d('trailInside'), draw: 'hips',
   },
   {
+    id: 'f-xfactor', view: 'face', position: 'top', label: 'X-Factor', unit: '°', range: [35, 72], margin: 12, cap: 0.42, weight: 0.5, family: 'x-factor', source: 'tour', estimate: true, joints: [...SH, ...HIP], doubt: (c) => Math.min(turnDoubt('LSh', 'TSh')(c), turnDoubt('LHip', 'THip')(c)),
+    value: (c) => turned(c, 'top', 'LHip', 'THip') - turned(c, 'top', 'LSh', 'TSh'),
+    about: 'Shoulder turn minus hip turn at the top: the stretch between your upper and lower body. Tour averages of about 98° for the chest and 40° for the hips put it near 58°. One camera can only estimate this.',
+    good: 'Your shoulders have turned well past your hips, so there’s stretch to unwind.',
+    low: 'Your hips and shoulders turned almost together, so there’s little stretch between them. Often the hips have turned too far, or the shoulders not far enough.',
+    high: 'There’s a very large gap between your shoulder and hip turn. Fine if you’re flexible, but check your hips aren’t locked.',
+    lowDrills: d('separation', 'clubShoulders'), highDrills: d('trailInside'), draw: 'shoulders',
+  },
+  {
     id: 'f-toparm', view: 'face', position: 'top', label: 'Lead arm', unit: '°', range: [142, 180], margin: 18, cap: 0.66, weight: 0.65, family: 'lead-arm-back', source: 'guide', joints: LEAD,
     value: (c) => c.jointAngle(c.pt('top', 'LSh'), c.pt('top', 'LEl'), c.pt('top', 'LWr')),
     about: 'How straight your lead elbow is at the top. Slightly soft is fine.',
@@ -212,6 +229,15 @@ export const CHECKS = [
     lowDrills: d('openImpact', 'bump'), highDrills: d('feetTogether'), draw: 'hips',
   },
   {
+    id: 'f-lift', view: 'face', position: 'impact', label: 'Hip height', unit: 'in', signed: true, range: [-1.5, 3], margin: 1.5, cap: 0.6, weight: 0.6, family: 'lift', source: 'guide', joints: HIP,
+    value: (c) => (c.hip('address')[1] - c.hip('impact')[1]) * c.inch,
+    about: 'How much higher or lower your hips are at impact than at setup. Positive is higher. A little rise as your lead leg straightens is normal.',
+    good: 'Your hips are close to their setup height at impact.',
+    low: 'Your hips have dropped down at impact. You’re squatting into the ball, which moves the low point and can cause fat shots.',
+    high: 'Your hips have risen a long way by impact. You’re standing up out of the shot, which leads to thin and heeled strikes.',
+    lowDrills: d('openImpact'), highDrills: d('stayDown', 'chair'), draw: 'hips',
+  },
+  {
     id: 'f-extend', view: 'face', position: 'follow', label: 'Trail arm extension', unit: '°', range: [138, 180], margin: 20, cap: 0.62, weight: 0.5, family: 'extension', source: 'guide', joints: ['TSh', 'TEl', 'TWr'],
     value: (c) => c.jointAngle(c.pt('follow', 'TSh'), c.pt('follow', 'TEl'), c.pt('follow', 'TWr')),
     about: 'How straight your trail arm is just after impact.',
@@ -243,6 +269,33 @@ export const CHECKS = [
     lowDrills: d('hinge', 'mirror'), highDrills: d('hinge', 'mirror'), draw: 'spine',
   },
   {
+    id: 'd-feet', view: 'dtl', position: 'address', label: 'Feet aim', unit: '°', aim: true, range: [-4, 4], margin: 5, cap: 0.64, weight: 0.65, family: 'alignment', source: 'guide', estimate: true, joints: ['LHe', 'LTo', 'THe', 'TTo'],
+    value: (c) => c.aim.feet(),
+    about: 'Which way your feet point compared with your aim line, the line straight out from the camera. Your feet, hips and shoulders should all run parallel to it, like the inner rail of a train track. For this to mean anything, the phone has to sit behind you looking straight down the line your clubface aims at.',
+    good: 'Your feet are parallel to your aim line.',
+    low: 'Your feet are closed: aimed right of your line for a right-handed golfer. That encourages an in-to-out swing, pushes and hooks.',
+    high: 'Your feet are open: aimed left of your line for a right-handed golfer. That encourages an out-to-in swing, pulls and slices.',
+    lowDrills: d('trainTracks', 'stickAtTarget'), highDrills: d('trainTracks', 'stickAtTarget'), draw: 'rails',
+  },
+  {
+    id: 'd-hips', view: 'dtl', position: 'address', label: 'Hip aim', unit: '°', aim: true, range: [-4, 4], margin: 5, cap: 0.58, weight: 0.65, family: 'alignment', source: 'guide', estimate: true, joints: HIP,
+    value: (c) => c.aim.hips(),
+    about: 'Which way your hips point compared with your aim line. They should run parallel to it, like your feet.',
+    good: 'Your hips are parallel to your aim line.',
+    low: 'Your hips are closed to your aim line, turned away from the target before you start.',
+    high: 'Your hips are open to your aim line, already turned toward the target before you start.',
+    lowDrills: d('clubOnBody', 'trainTracks'), highDrills: d('clubOnBody', 'trainTracks'), draw: 'rails',
+  },
+  {
+    id: 'd-shoulders', view: 'dtl', position: 'address', label: 'Shoulder aim', unit: '°', aim: true, range: [-4, 4], margin: 5, cap: 0.56, weight: 0.85, family: 'alignment', source: 'guide', estimate: true, joints: SH,
+    value: (c) => c.aim.shoulders(),
+    about: 'Which way your shoulders point compared with your aim line. Coaches rate this the most important body line, because your arms tend to swing along it.',
+    good: 'Your shoulders are parallel to your aim line.',
+    low: 'Your shoulders are closed: aimed right of your line for a right-handed golfer. Your arms will tend to swing out to the right.',
+    high: 'Your shoulders are open: aimed left of your line for a right-handed golfer. Open shoulders are a common cause of an over-the-top swing and a pull or slice.',
+    lowDrills: d('clubOnBody', 'trainTracks'), highDrills: d('clubOnBody', 'trainTracks'), draw: 'rails',
+  },
+  {
     id: 'd-knee', view: 'dtl', position: 'address', label: 'Knee flex', unit: '°', range: [10, 40], margin: 8, cap: 0.92, weight: 0.45, family: 'setup-knee', source: 'guide', joints: ['THip', 'TKn', 'TAn'],
     value: (c) => 180 - c.jointAngle(c.pt('address', 'THip'), c.pt('address', 'TKn'), c.pt('address', 'TAn')),
     about: 'How bent your trail knee is at setup.',
@@ -252,13 +305,22 @@ export const CHECKS = [
     lowDrills: d('hinge'), highDrills: d('hinge', 'mirror'), draw: 'trail-leg',
   },
   {
-    id: 'd-takehands', view: 'dtl', position: 'takeaway', label: 'Hand path', unit: 'in', range: [-6, 2.5], margin: 2.5, cap: 0.66, weight: 0.6, family: 'takeaway-path', source: 'guide', joints: WR,
+    id: 'd-takehands', view: 'dtl', position: 'takeaway', label: 'Takeaway path', unit: 'in', range: [-4, 3.5], margin: 2.5, cap: 0.7, weight: 0.7, family: 'takeaway-path', source: 'guide', joints: [HANDS],
     value: (c) => c.along(c.hands('address'), c.hands('takeaway')),
-    about: 'Whether your hands move in toward your body or out toward the ball as you start back.',
-    good: 'Your hands start back on a neutral path.',
-    low: 'Your hands are pulling in behind you early. The club gets stuck and has to loop over on the way down.',
-    high: 'Your hands are pushing out toward the ball. That sets up a steep, across-the-ball downswing.',
-    lowDrills: d('ballWall', 'towelChest'), highDrills: d('ballWall', 'towelChest'), draw: 'hand-path',
+    about: 'Whether your hands move inside (in toward your body) or outside (out toward the ball) as you start back. Negative is inside. This follows your hands, not the clubhead.',
+    good: 'Your hands start back on a neutral path, neither whipped inside nor pushed out.',
+    low: 'Your takeaway is going inside: your hands are pulling in behind you early. The club gets stuck behind you and often loops over the top on the way down.',
+    high: 'Your takeaway is going outside: your hands are pushing out toward the ball. That sets up a steep, across-the-ball downswing.',
+    lowDrills: d('ballWall', 'wideTake'), highDrills: d('ballWall', 'towelChest'), draw: 'hand-path',
+  },
+  {
+    id: 'd-takepost', view: 'dtl', position: 'takeaway', label: 'Posture held', unit: '°', signed: true, range: [-6, 6], margin: 4, cap: 0.92, weight: 0.5, family: 'posture-back', source: 'guide', joints: [...SH, ...HIP],
+    value: (c) => bendDTL(c, 'takeaway') - bendDTL(c, 'address'),
+    about: 'How much your forward bend has changed as the club starts back. Negative means you’re standing up.',
+    good: 'You’re keeping your setup posture as the club starts back.',
+    low: 'You’re already standing up in the takeaway. The rest of the backswing has to rise with it.',
+    high: 'Your chest is dropping toward the ball as you start back.',
+    lowDrills: d('chair', 'clubShouldersDown'), highDrills: d('wallHead'), draw: 'spine',
   },
   {
     id: 'd-backposture', view: 'dtl', position: 'backswing', label: 'Posture held', unit: '°', signed: true, range: [-7, 8], margin: 5, cap: 0.92, weight: 0.8, family: 'posture-back', source: 'guide', joints: [...SH, ...HIP],
@@ -268,6 +330,15 @@ export const CHECKS = [
     low: 'You’re standing up in the backswing. You then have to dip back down to reach the ball.',
     high: 'Your chest is dropping toward the ball as you turn.',
     lowDrills: d('clubShouldersDown', 'chair'), highDrills: d('wallHead', 'clubShoulders'), draw: 'spine',
+  },
+  {
+    id: 'd-backplane', view: 'dtl', position: 'backswing', label: 'On plane', unit: 'in', signed: true, range: [-3, 13], margin: 5, cap: 0.56, weight: 0.55, family: 'arm-plane', source: 'guide', joints: [HANDS, 'TSh'],
+    value: (c) => c.fromPlane(c.hands('backswing')),
+    about: 'Where your hands are, with your lead arm level, compared with a line from your hands at setup up through your trail shoulder. Positive is above the line (steeper), negative is below it (flatter). This follows your hands, not the club, and the target is a guideline.',
+    good: 'Your hands are in the usual zone for this point in the backswing.',
+    low: 'Your hands are below the line: a flat, around-the-body backswing. It tends to lead to blocks, hooks or a club that gets stuck.',
+    high: 'Your hands are well above the line: a steep, lifted backswing. It tends to come down steep too.',
+    lowDrills: d('wideTake', 'trailTray'), highDrills: d('towelChest', 'trailTray'), draw: 'plane',
   },
   {
     id: 'd-topposture', view: 'dtl', position: 'top', label: 'Posture held', unit: '°', signed: true, range: [-8, 8], margin: 5, cap: 0.88, weight: 0.85, family: 'posture-back', source: 'guide', joints: [...SH, ...HIP],
@@ -301,7 +372,7 @@ export const CHECKS = [
     lowDrills: d('mirror'), highDrills: d('chair'), draw: 'plumb-hip',
   },
   {
-    id: 'd-path', view: 'dtl', position: 'transition', label: 'Hands down vs. back', unit: 'in', range: [-9, 1.2], margin: 2, cap: 0.62, weight: 0.95, family: 'over-the-top', source: 'guide', joints: WR,
+    id: 'd-path', view: 'dtl', position: 'transition', label: 'Hands down vs. back', unit: 'in', range: [-9, 1.2], margin: 2, cap: 0.62, weight: 0.95, family: 'over-the-top', source: 'guide', joints: [HANDS],
     value: (c) => {
       // Compare the two paths at the same height, with the lead arm about level.
       const y = c.hands('downswing')[1];
@@ -314,6 +385,15 @@ export const CHECKS = [
     low: 'Your hands are dropping a long way behind you, which can leave the club stuck.',
     high: 'Your hands are coming down outside the path they went up. That’s the classic over-the-top move, and it leads to pulls and slices.',
     lowDrills: d('pumpDrill'), highDrills: d('headcover', 'backToTarget'), draw: 'hand-path',
+  },
+  {
+    id: 'd-ott', view: 'dtl', position: 'downswing', label: 'Over the top', unit: 'in', signed: true, range: [-8, 1.5], margin: 2.5, cap: 0.6, weight: 1, family: 'over-the-top', source: 'guide', joints: [HANDS, 'TSh'],
+    value: (c) => c.fromPlane(c.hands('downswing')) - c.fromPlane(c.hands('backswing')),
+    about: 'With your lead arm level on the way down, how far your hands are above or below where they were at the same point going back. Positive means above: over the top. Negative means below: coming from the inside. This follows your hands, not the club.',
+    good: 'Your hands are coming down on or under the path they went back on. That’s swinging from the inside.',
+    low: 'Your hands have dropped a long way under your backswing path. Some is good, but this much can leave the club stuck behind you, with blocks and hooks.',
+    high: 'Your hands are coming down above the path they went back on. That’s over the top, and it’s the usual cause of pulls and slices.',
+    lowDrills: d('pumpDrill'), highDrills: d('pocket', 'headcover', 'backToTarget'), draw: 'plane',
   },
   {
     id: 'd-downthrust', view: 'dtl', position: 'downswing', label: 'Hip thrust', unit: 'in', range: [-3.5, 1], margin: 1.2, cap: 0.68, weight: 0.9, family: 'thrust', source: 'guide', joints: HIP,
@@ -366,6 +446,7 @@ export const checkById = Object.fromEntries(CHECKS.map((c) => [c.id, c]));
 
 /** "2 in", "36°", "1.4×". Rounded to what one camera can honestly claim. */
 export function formatValue(check, v) {
+  if (check.aim) { const r = Math.round(Math.abs(v)); return r === 0 ? 'Square' : `${r}° ${v > 0 ? 'open' : 'closed'}`; }
   const sign = check.signed || check.unit === 'in' ? (v > 0.24 ? '+' : v < -0.24 ? '−' : '') : v < -0.5 ? '−' : '';
   const a = Math.abs(v);
   if (check.unit === 'in') { const r = Math.round(a * 2) / 2; return `${r ? sign : ''}${r} in`; }
@@ -374,6 +455,7 @@ export function formatValue(check, v) {
   return `${r ? sign : ''}${r}${check.unit}`;
 }
 export function formatRange(check) {
+  if (check.aim) return `within ${check.range[1]}° of parallel`;
   const n = (v) => (check.unit === '×' ? v.toFixed(1) : `${v < 0 ? '−' : ''}${Math.round(Math.abs(v) * (check.unit === 'in' ? 2 : 1)) / (check.unit === 'in' ? 2 : 1)}`);
   const u = check.unit === 'in' ? ' in' : check.unit;
   if (check.unit === '°' && check.range[1] === 180) return `${n(check.range[0])}° or more`;

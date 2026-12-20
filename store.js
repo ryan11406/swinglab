@@ -29,14 +29,41 @@ export function unpackTrack({ joints, data }) {
   return out;
 }
 
+// Several swings cut from one clip share a single copy of the video, under swing.videoId.
+const videoKey = (swing) => swing.videoId || swing.id;
 export async function saveSwing(swing, track, video) {
-  await run(['swings', 'tracks', 'videos'], 'readwrite', (s, t, v) => { s.put(swing, swing.id); if (track) t.put(packTrack(track), swing.id); if (video) v.put(video, swing.id); });
+  await run(['swings', 'tracks', 'videos'], 'readwrite', (s, t, v) => { s.put(swing, swing.id); if (track) t.put(packTrack(track), swing.id); if (video) v.put(video, videoKey(swing)); });
 }
 export const listSwings = async () => ((await run(['swings'], 'readonly', (s) => s.getAll())) || []).sort((a, b) => b.date - a.date);
 export const getSwing = (id) => run(['swings'], 'readonly', (s) => s.get(id));
 export const getTrack = async (id) => { const t = await run(['tracks'], 'readonly', (s) => s.get(id)); return t && t.data ? unpackTrack(t) : null; };
-export const getVideo = (id) => run(['videos'], 'readonly', (s) => s.get(id));
-export const deleteSwing = (id) => run(['swings', 'tracks', 'videos'], 'readwrite', (s, t, v) => { s.delete(id); t.delete(id); v.delete(id); });
+export const getVideo = (key) => run(['videos'], 'readonly', (s) => s.get(key));
+export const videoFor = (swing) => getVideo(videoKey(swing));
+export async function deleteSwing(id) {
+  const all = await listSwings(), me = all.find((q) => q.id === id), key = me ? videoKey(me) : id;
+  const shared = all.some((q) => q.id !== id && videoKey(q) === key);
+  await run(['swings', 'tracks', 'videos'], 'readwrite', (s, t, v) => { s.delete(id); t.delete(id); if (!shared) v.delete(key); });
+}
+
+/**
+ * Everything the analysis saw, without the videos: settings, results and the joint positions of every frame.
+ * Small enough to send, so the detection can be checked against real swings. Gzipped where the phone can.
+ */
+export async function makeDataExport(appVersion) {
+  const r4 = (v) => Math.round(v * 1e4) / 1e4, swings = [];
+  for (const swing of await listSwings()) {
+    const track = await getTrack(swing.id);
+    const { thumbs, ...rest } = swing;
+    swings.push({ ...rest, track: track ? track.map((f) => ({ t: r4(f.t), p: f.p.map((q) => q.map(r4)), w: f.w.map((q) => q.map(r4)) })) : null });
+  }
+  const { hand, heightIn } = settings.read();
+  const text = JSON.stringify({ kind: 'swinglab-data', app: appVersion, exported: new Date().toISOString(), hand, heightIn, swings });
+  if (window.CompressionStream) {
+    const gz = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+    return new File([gz], `SwingLab data ${new Date().toLocaleDateString('en-CA')}.json.gz`, { type: 'application/gzip' });
+  }
+  return new File([text], `SwingLab data ${new Date().toLocaleDateString('en-CA')}.json`, { type: 'application/json' });
+}
 
 export const settings = {
   read() { try { return { hand: 'right', heightIn: 70, ...JSON.parse(localStorage.getItem('swinglab') || '{}') }; } catch { return { hand: 'right', heightIn: 70 }; } },
@@ -52,8 +79,10 @@ export const keepForGood = () => navigator.storage?.persist?.().catch(() => fals
 const MARK = 'SWINGLAB1\n';
 export async function makeBackup() {
   const index = [], parts = [];
+  const written = new Set();
   for (const swing of await listSwings()) {
-    const track = await run(['tracks'], 'readonly', (s) => s.get(swing.id)), video = await getVideo(swing.id);
+    const key = videoKey(swing), track = await run(['tracks'], 'readonly', (s) => s.get(swing.id)), video = written.has(key) ? null : await getVideo(key);
+    if (video) written.add(key);
     index.push({ swing, joints: track.joints, track: track.data.byteLength, video: video?.size || 0, type: video?.type || '' });
     parts.push(track.data); if (video) parts.push(video);
   }

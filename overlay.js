@@ -1,5 +1,5 @@
 // Draws the skeleton, angles and reference lines over a video frame.
-import { roles, mid, jointAngle } from './engine.js';
+import { roles, mid, jointAngle, bestOf } from './engine.js';
 
 export const COLOR = { chalk: '#f1f4ea', sky: '#8cc8ff', good: '#7fd69a', work: '#f5bd55', issue: '#ff7f6b', unsure: '#9db5ab' };
 
@@ -11,7 +11,7 @@ export function drawOverlay(ctx, o) {
   const { frame, view, hand } = o, R = roles(hand), p = frame.p, s = hand === 'left' ? -1 : 1, u = o.unit || 0.0035;
   const P = (k, f = frame) => f.p[R[k]];
   const hip = (f = frame) => mid(P('LHip', f), P('THip', f)), chest = (f = frame) => mid(P('LSh', f), P('TSh', f));
-  const head = (f = frame) => mid(P('LEar', f), P('TEar', f)), hands = (f = frame) => mid(P('LWr', f), P('TWr', f));
+  const head = (f = frame) => mid(P('LEar', f), P('TEar', f)), hands = (f = frame) => bestOf(P('LWr', f), P('TWr', f));
   ctx.lineCap = ctx.lineJoin = 'round';
   const line = (pts, color, w = 1, dash = [], alpha = 1) => {
     ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = w * u * 1.4; ctx.setLineDash(dash.map((d) => d * u));
@@ -76,6 +76,24 @@ export function drawOverlay(ctx, o) {
   if (d === 'hips') strong(extend(P('THip'), P('LHip'), 0.6, 0.6), c, 4);
   if (d === 'stance') { for (const k of ['L', 'T']) { line([[P(k + 'Sh')[0], P(k + 'Sh')[1]], [P(k + 'Sh')[0], P(k + 'An')[1]]], c, 1.1, [4, 4]); dot(P(k + 'An'), c, 4); } }
   if (d === 'arm-plane') { line(extend(P('LSh'), P('TSh'), 0.2, 1.1), c, 1.4, [4, 4]); strong([P('LSh'), P('LWr')], c, 3.2); }
+  if (d === 'rails') {
+    // Feet, hips and shoulders, each drawn as a line through both ends and carried on toward the target.
+    const foot = (k) => mid(P(k + 'He'), P(k + 'To'));
+    const rails = [[foot('T'), foot('L'), 'feet'], [P('THip'), P('LHip'), 'hips'], [P('TSh'), P('LSh'), 'shoulders']];
+    for (const [a, b, name] of rails) {
+      const on = o.focus.id.endsWith(name === 'feet' ? 'feet' : name);
+      if (on) strong(extend(a, b, 0.3, 0.3), c, 3.4); else line(extend(a, b, 0.3, 0.3), COLOR.chalk, 1.2, [4, 4], 0.75);
+    }
+  }
+  if (d === 'plane' && o.track) {
+    // The plane line: hands at setup up through the trail shoulder, carried on past it.
+    const A = hands(o.track[o.pos.address]), B = P('TSh', o.track[o.pos.address]);
+    line(extend(A, B, 0.6, 1.6), COLOR.sky, 1.4, [5, 4], 0.9);
+    const path = (a, b) => o.track.slice(a, b + 1).map((f) => hands(f));
+    line(path(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.chalk, 1.6, [4, 4], 0.9);
+    if (o.index > o.pos.top) strong(path(o.pos.top, Math.min(o.index, o.pos.impact)), c, 2.6);
+    dot(hands(), c, 4);
+  }
   if (d === 'hand-path' && o.track) {
     const path = (a, b) => o.track.slice(a, b + 1).map((f) => hands(f));
     line(path(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.chalk, 1.6, [4, 4], 0.9);

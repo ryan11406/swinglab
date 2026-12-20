@@ -1,6 +1,6 @@
 // Reading frames out of a video, and recording from the camera.
 import { startPose, detect } from './pose.js';
-import { analyze, swingWindow, clamp, median, POSITIONS } from './engine.js';
+import { analyze, findSwings, clamp, median, POSITIONS } from './engine.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const once = (el, ev, ms = 8000) => new Promise((ok, no) => {
@@ -65,41 +65,65 @@ const brightness = (canvas, small) => {
   return s / (d.length / 4);
 };
 
-/** Reads a clip and returns the analysis, plus a still for each position. `step(fraction, text, canvas, pose)` reports progress. */
-export async function analyzeClip(blob, { view, hand, heightIn, range, step = () => {}, stopped = () => false }) {
-  step(0, 'Opening the video');
-  const clip = await openClip(blob), v = clip.video;
+function reader(clip) {
+  const v = clip.video, scale = Math.min(1, 900 / Math.max(clip.width, clip.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(clip.width * scale); canvas.height = Math.round(clip.height * scale);
+  const ctx = canvas.getContext('2d', { willReadFrequently: false });
+  const look = async (t) => { await seek(v, t); ctx.drawImage(v, 0, 0, canvas.width, canvas.height); return detect(canvas, canvas.width, canvas.height); };
+  return { canvas, look, width: canvas.width / canvas.height };
+}
+
+/**
+ * A quick look through the clip for swings. Returns { swings: [{ start, end, … }], coarse, lumas, fps, duration, width }.
+ * Pass the result to analyzeClip so the clip isn't read twice.
+ */
+export async function scanClip(blob, { range, step = () => {}, stopped = () => false, clip: open = null } = {}) {
+  const clip = open || await openClip(blob), v = clip.video;
   try {
     await startPose();
-    const scale = Math.min(1, 900 / Math.max(clip.width, clip.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(clip.width * scale); canvas.height = Math.round(clip.height * scale);
-    const ctx = canvas.getContext('2d', { willReadFrequently: false }), small = document.createElement('canvas');
-    const width = canvas.width / canvas.height;
-    const look = async (t) => { await seek(v, t); ctx.drawImage(v, 0, 0, canvas.width, canvas.height); return detect(canvas, canvas.width, canvas.height); };
+    const { canvas, look, width } = reader(clip), small = document.createElement('canvas');
     const stop = () => { if (stopped()) throw Object.assign(new Error('Stopped'), { stopped: true }); };
-
     const fps = await measureFps(v);
     const a = clamp(range?.[0] ?? 0, 0, clip.duration), b = clamp(range?.[1] ?? clip.duration, a, clip.duration);
-
-    // First pass: a quick look to find the swing.
-    const gap = Math.max(1 / 12, (b - a) / 260), coarse = [], lumas = [];
-    const first = async () => {
-      coarse.length = 0;
+    // Close enough together to catch a real-speed downswing, few enough that a long range session stays quick.
+    const gap = clamp((b - a) / 300, 1 / 15, 1 / 8), coarse = [], lumas = [];
+    const pass = async () => {
+      coarse.length = 0; lumas.length = 0;
       for (let t = a; t < b; t += gap) {
         stop();
         const f = await look(t);
         coarse.push({ t, p: f?.p ?? null, w: f?.w ?? null });
         if (coarse.length % 12 === 1) lumas.push(brightness(canvas, small));
-        step(0.05 + 0.4 * ((t - a) / (b - a)), 'Finding your swing', canvas, f?.p);
+        step((t - a) / (b - a), 'Finding your swing', canvas, f?.p);
       }
     };
-    await first();
+    await pass();
     const found = () => coarse.filter((f) => f.p).length / Math.max(1, coarse.length);
-    if (found() < 0.25) { await startPose('CPU'); await first(); }
-    const luma = median(lumas), coverage = found();
+    if (found() < 0.25) { await startPose('CPU'); await pass(); }
+    return { swings: found() >= 0.25 ? findSwings(coarse) : [], coarse, lumas, fps, duration: clip.duration, width, coverage: found(), range: [a, b] };
+  } finally { if (!open) clip.close(); }
+}
+
+/** Reads a clip and returns the analysis, plus a still for each position. `step(fraction, text, canvas, pose)` reports progress. */
+export async function analyzeClip(blob, { view, hand, heightIn, range, scan, step = () => {}, stopped = () => false }) {
+  step(0, 'Opening the video');
+  const clip = await openClip(blob), v = clip.video;
+  try {
+    await startPose();
+    const { canvas, look, width } = reader(clip);
+    const stop = () => { if (stopped()) throw Object.assign(new Error('Stopped'), { stopped: true }); };
+    const a = clamp(range?.[0] ?? 0, 0, clip.duration), b = clamp(range?.[1] ?? clip.duration, a, clip.duration);
+
+    // First pass: a quick look to find the swing, unless it has already been done.
+    if (!scan) scan = await scanClip(blob, { range: [a, b], clip, stopped, step: (f, text, c, p) => step(0.05 + 0.4 * f, text, c, p) });
+    const fps = scan.fps;
+    const coarse = scan.coarse.filter((f) => f.t >= a - 1e-6 && f.t <= b + 1e-6);
+    const coverage = coarse.filter((f) => f.p).length / Math.max(1, coarse.length), luma = median(scan.lumas);
     const opts = { view, hand, heightIn, width, srcFps: fps, luma };
-    const win = swingWindow(coarse.filter((f) => f.p));
+    const all = findSwings(coarse);
+    // The fastest swing in the range, the later one if two are close: practice swings come first.
+    const win = all.reduce((best, w) => (!best || w.speed > best.speed * 0.85 ? w : best), null);
     if (!win || coverage < 0.5) {
       const r = analyze(coarse, opts);
       if (r.ok) r.ok = false;
