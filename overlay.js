@@ -33,6 +33,8 @@ export function drawOverlay(ctx, o) {
     ctx.fillStyle = '#0a1917e6'; ctx.beginPath(); ctx.roundRect(X, Y - 9.5 * px, w, 19 * px, 6 * px); ctx.fill();
     ctx.fillStyle = color; ctx.fillText(text, X + 4.5 * px, Y + 0.6 * px); ctx.restore();
   };
+  // A hollow ring: marks a spot without hiding what's under it.
+  const ring = (q, color, r = 5) => { for (const [w, col] of [[3.4, '#06110fb3'], [1.8, color]]) { ctx.strokeStyle = col; ctx.lineWidth = w * u; ctx.beginPath(); ctx.arc(q[0], q[1], r * u, 0, 7); ctx.stroke(); } };
   const extend = (a, b, k0, k1) => [[a[0] - (b[0] - a[0]) * k0, a[1] - (b[1] - a[1]) * k0], [b[0] + (b[0] - a[0]) * k1, b[1] + (b[1] - a[1]) * k1]];
   const plumb = (x, color, alpha = 0.9) => line([[x, 0.02], [x, 0.98]], color, 1.1, [4, 4], alpha);
   const A = o.address || frame;
@@ -135,12 +137,20 @@ export function drawOverlay(ctx, o) {
     const path = (a, b) => o.track.slice(a, b + 1).map((f) => hands(f));
     line(path(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.path, 1.6, [4, 4], 0.9);
     if (o.index > o.pos.top) strong(path(o.pos.top, Math.min(o.index, o.pos.impact)), c, 2.6);
-    dot(hands(), c, 4);
+    ring(hands(), c);
+  }
+  if (d === 'hand-path' && o.track && o.perIn && o.focus.position === 'takeaway' && view !== 'face') {
+    // Where your hands should be at the takeaway: the check's target, measured from your hands at address.
+    const a = hands(o.track[o.pos.address]), [lo, hi] = o.focus.range, x0 = a[0] + lo * s * o.perIn, x1 = a[0] + hi * s * o.perIn;
+    const y0 = a[1] - 14 * o.perIn, y1 = a[1] + 3 * o.perIn, L = Math.min(x0, x1), Rr = Math.max(x0, x1);
+    ctx.save(); ctx.globalAlpha = 0.16; ctx.fillStyle = COLOR.chalk; ctx.fillRect(L, y0, Rr - L, y1 - y0); ctx.restore();
+    line([[L, y0], [L, y1]], COLOR.chalk, 1.1, [3, 3], 0.8); line([[Rr, y0], [Rr, y1]], COLOR.chalk, 1.1, [3, 3], 0.8);
+    label('Hands target', L, y0 - 12 * u, COLOR.chalk);
   }
   if (d === 'hand-path' && o.track) {
     const path = (a, b) => o.track.slice(a, b + 1).map((f) => hands(f));
     line(path(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.path, 1.6, [4, 4], 0.9);
     if (o.index > o.pos.top) strong(path(o.pos.top, Math.min(o.index, o.pos.impact)), c, 2.6);
-    dot(hands(), c, 4);
+    ring(hands(), c);
   }
 }
