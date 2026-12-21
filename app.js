@@ -9,7 +9,7 @@ import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 
-const VERSION = '1.5';
+const VERSION = '1.6';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -675,9 +675,11 @@ const SCREENS = {
       const guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club }) : null;
       drawOverlay(x, { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: 1 / (canvas.height / ratio), ...layers, guide, focus: atIt || path ? checkById[focus] : null, status: r?.level === 'low' ? 'unsure' : r?.status });
       const keys = [];
-      if (guide) keys.push(`<b class="t-work">Gold club</b>: a textbook ${s.club === 'driver' ? 'driver' : 'mid iron'}, grip at your hands and clubhead at the far end${guide.position ? `. ${E.POSITION_NAMES[guide.position]}: ${guide.note || 'not shown at the finish'}` : `. ${guide.note}`}. SwingLab can’t see your real club.`);
+      if (guide) keys.push(`<b style="color:#c49bff">Purple club</b>: a textbook ${s.club === 'driver' ? 'driver' : 'mid iron'}, grip at your hands and clubhead at the far end${guide.position ? `. ${E.POSITION_NAMES[guide.position]}: ${guide.note || 'not shown at the finish'}` : `. ${guide.note}`}. SwingLab can’t see your real club.`);
       if (guide?.zone) keys.push('<b style="color:#8cc8ff">Blue wedge</b>: the plane zone, between your setup shaft line and the line from the ball through your trail shoulder. White dot: the estimated ball.');
-      if (path) keys.push('<b>White dashed curve</b>: your hands’ path going back. <b>Solid line</b>: your hands coming down. Down outside the dashed path is over the top; under it is from the inside.');
+      if (path || (layers.lines && s.view !== 'face')) keys.push('<b style="color:#5fe3d2">Teal dashed curve</b>: your hands’ path going back. <b>Solid line</b>: your hands coming down (in the check’s color when a path check is selected). Down outside the dashed path is over the top; under it is from the inside.');
+      if (layers.lines) keys.push(`<b style="color:#ff8fc7">Pink line</b>: where your hips were at address. <b>White line</b>: your spine${s.view === 'face' ? '' : ', dashed at address and solid now'}.`);
+      if (r && (atIt || path)) keys.push('<b class="t-good">Green</b>, <b class="t-work">amber</b>, <b class="t-issue">red</b> or <b class="t-unsure">grey</b>: the check you’ve selected and its result. No other line uses these colors.');
       $('#guide').innerHTML = keys.map((k) => `<span style="display:block;margin-top:4px">${k}</span>`).join('');
       const key = E.POSITIONS.find((p) => s.pos[p] === i);
       $('.stage .now').textContent = key ? E.POSITION_NAMES[key] : '';

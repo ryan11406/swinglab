@@ -1,7 +1,10 @@
 // Draws the skeleton, angles and reference lines over a video frame.
 import { roles, mid, jointAngle, bestOf } from './engine.js';
 
-export const COLOR = { chalk: '#f1f4ea', sky: '#8cc8ff', good: '#7fd69a', work: '#f5bd55', issue: '#ff7f6b', unsure: '#9db5ab' };
+// Green, amber, red and grey mean a check's result, and only ever mark the check you've selected.
+// Every reference line has a color of its own, none of them a result color.
+export const COLOR = { chalk: '#f1f4ea', sky: '#8cc8ff', good: '#7fd69a', work: '#f5bd55', issue: '#ff7f6b', unsure: '#9db5ab',
+  club: '#c49bff', hipline: '#ff8fc7', path: '#5fe3d2' };
 
 /**
  * ctx is already scaled so that 1 unit is one picture height.
@@ -36,7 +39,7 @@ export function drawOverlay(ctx, o) {
 
   if (o.guide) {
     // Club guide: where a textbook club would be, drawn from your hands. Behind everything else.
-    const g = o.guide, gold = COLOR.work;
+    const g = o.guide, gold = COLOR.club;
     if (g.zone) {
       const [b0, e1, e2] = g.zone;
       ctx.save(); ctx.globalAlpha = 0.16; ctx.fillStyle = COLOR.sky; ctx.beginPath(); ctx.moveTo(...b0); ctx.lineTo(...e1); ctx.lineTo(...e2); ctx.closePath(); ctx.fill(); ctx.restore();
@@ -61,8 +64,21 @@ export function drawOverlay(ctx, o) {
   }
   if (o.lines) {
     // Where you started (dashed) against where you are now.
-    if (view === 'face') { plumb(hip(A)[0], COLOR.chalk, 0.55); line(extend(hip(), chest(), 0.1, 0.6), COLOR.chalk, 1.3, [], 0.85); }
-    else { plumb(Math.min(...['LHip', 'THip'].map((k) => P(k, A)[0] * s)) * s, COLOR.chalk, 0.55); line(extend(hip(A), chest(A), 0.1, 0.6), COLOR.chalk, 1.1, [4, 4], 0.55); line(extend(hip(), chest(), 0.1, 0.6), COLOR.chalk, 1.3, [], 0.85); }
+    // Pink: where your hips were at address. White: your spine, dashed at address and solid now.
+    const hx = view === 'face' ? hip(A)[0] : Math.min(...['LHip', 'THip'].map((k) => P(k, A)[0] * s)) * s;
+    plumb(hx, COLOR.hipline, 0.8); label('Hip line', hx + 4 * u, 0.05, COLOR.hipline);
+    if (view !== 'face') line(extend(hip(A), chest(A), 0.1, 0.6), COLOR.chalk, 1.1, [4, 4], 0.55);
+    const sp = extend(hip(), chest(), 0.1, 0.6); line(sp, COLOR.chalk, 1.3, [], 0.85);
+    // Label it beside the middle of the spine, on the side away from the lean, clear of the head.
+    const sm = mid(hip(), chest()), back = sp[1][0] >= sp[0][0] ? -1 : 1; const lx = view === 'face' ? Math.min(P('LSh')[0], P('TSh')[0]) - 54 * u : sm[0] + (back < 0 ? -52 : 10) * u;
+    label('Spine', lx, sm[1] - 14 * u, COLOR.chalk);
+    // Down the line: your hands' path, always. Teal dashed going back, teal solid coming down.
+    // A selected path check redraws it below in its result color.
+    if (view !== 'face' && o.track && o.pos && !(o.focus && ['plane', 'hand-path'].includes(o.focus.draw))) {
+      const way = (a, b) => o.track.slice(a, b + 1).map((f) => hands(f));
+      line(way(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.path, 1.6, [4, 4], 0.9);
+      if (o.index > o.pos.top) strong(way(o.pos.top, Math.min(o.index, o.pos.impact)), COLOR.path, 2.4);
+    }
   }
   if (o.skeleton) {
     const bone = (a, b, c) => { if (Math.min(P(a)[2], P(b)[2]) < 0.2) return; strong([P(a), P(b)], c, 1.7); };
@@ -105,9 +121,11 @@ export function drawOverlay(ctx, o) {
     // Feet, hips and shoulders, each drawn as a line through both ends and carried on toward the target.
     const foot = (k) => mid(P(k + 'He'), P(k + 'To'));
     const rails = [[foot('T'), foot('L'), 'feet'], [P('THip'), P('LHip'), 'hips'], [P('TSh'), P('LSh'), 'shoulders']];
+    // Only the one you've selected, so three similar lines can't be mixed up.
     for (const [a, b, name] of rails) {
-      const on = o.focus.id.endsWith(name === 'feet' ? 'feet' : name);
-      if (on) strong(extend(a, b, 0.3, 0.3), c, 3.4); else line(extend(a, b, 0.3, 0.3), COLOR.chalk, 1.2, [4, 4], 0.75);
+      if (!o.focus.id.endsWith(name)) continue;
+      const e = extend(a, b, 0.3, 0.3); strong(e, c, 3.4);
+      label(name[0].toUpperCase() + name.slice(1), e[1][0] + 6 * u, e[1][1] - 10 * u, c);
     }
   }
   if (d === 'plane' && o.track) {
@@ -115,13 +133,13 @@ export function drawOverlay(ctx, o) {
     const A = hands(o.track[o.pos.address]), B = P('TSh', o.track[o.pos.address]);
     line(extend(A, B, 0.6, 1.6), COLOR.sky, 1.4, [5, 4], 0.9);
     const path = (a, b) => o.track.slice(a, b + 1).map((f) => hands(f));
-    line(path(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.chalk, 1.6, [4, 4], 0.9);
+    line(path(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.path, 1.6, [4, 4], 0.9);
     if (o.index > o.pos.top) strong(path(o.pos.top, Math.min(o.index, o.pos.impact)), c, 2.6);
     dot(hands(), c, 4);
   }
   if (d === 'hand-path' && o.track) {
     const path = (a, b) => o.track.slice(a, b + 1).map((f) => hands(f));
-    line(path(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.chalk, 1.6, [4, 4], 0.9);
+    line(path(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.path, 1.6, [4, 4], 0.9);
     if (o.index > o.pos.top) strong(path(o.pos.top, Math.min(o.index, o.pos.impact)), c, 2.6);
     dot(hands(), c, 4);
   }
