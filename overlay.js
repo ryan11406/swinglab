@@ -62,15 +62,15 @@ export function drawOverlay(ctx, o) {
       ctx.fill(); ctx.stroke(); ctx.restore();
       if (!g.club.full) dot(t, gold, 2.2); // short stubs: the club points at or away from the camera
     }
-    ctx.save(); ctx.globalAlpha = 0.9; dot(g.ball, '#ffffff', 2.4); ctx.restore();
+    ctx.save(); ctx.globalAlpha = 0.9; dot(g.ball, COLOR.club, 2.2); ctx.restore();
   }
   if (o.model && o.perIn && o.model.t > 0.02 && o.model.t <= 1.2) {
-    // The model's hand path: a soft white band about 4 in wide (white bands are always "where it should be"),
-    // and a dashed white ring where the model's hands are now.
-    const band = (pts) => line(pts, COLOR.chalk, (4 * o.perIn) / (u * 1.4), [], 0.13);
+    // The model's hand path: a soft purple band about 4 in wide (purple is always the textbook swing),
+    // and a dashed purple ring where the model's hands are now.
+    const band = (pts) => line(pts, COLOR.club, (4 * o.perIn) / (u * 1.4), [], 0.2);
     band(o.model.back); if (o.model.t > 0.85) band(o.model.down);
     const q = o.model.now;
-    for (const [w, col, dash] of [[3.4, '#06110fb3', []], [1.6, COLOR.chalk, [2.5, 2]]]) { ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = w * u; ctx.setLineDash(dash.map((k) => k * u)); ctx.beginPath(); ctx.arc(q[0], q[1], 6.5 * u, 0, 7); ctx.stroke(); ctx.restore(); }
+    for (const [w, col, dash] of [[3.4, '#06110fb3', []], [1.8, COLOR.club, [2.5, 2]]]) { ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = w * u; ctx.setLineDash(dash.map((k) => k * u)); ctx.beginPath(); ctx.arc(q[0], q[1], 6.5 * u, 0, 7); ctx.stroke(); ctx.restore(); }
   }
   if (o.lines) {
     // Where you started (dashed) against where you are now.
@@ -151,9 +151,9 @@ export function drawOverlay(ctx, o) {
     // Where your hands should be at the takeaway: the check's target, measured from your hands at address.
     const a = hands(o.track[o.pos.address]), [lo, hi] = o.focus.range, x0 = a[0] + lo * s * o.perIn, x1 = a[0] + hi * s * o.perIn;
     const y0 = a[1] - 14 * o.perIn, y1 = a[1] + 3 * o.perIn, L = Math.min(x0, x1), Rr = Math.max(x0, x1);
-    ctx.save(); ctx.globalAlpha = 0.16; ctx.fillStyle = COLOR.chalk; ctx.fillRect(L, y0, Rr - L, y1 - y0); ctx.restore();
-    line([[L, y0], [L, y1]], COLOR.chalk, 1.1, [3, 3], 0.8); line([[Rr, y0], [Rr, y1]], COLOR.chalk, 1.1, [3, 3], 0.8);
-    label('Hands target', L, y0 - 12 * u, COLOR.chalk);
+    ctx.save(); ctx.globalAlpha = 0.2; ctx.fillStyle = COLOR.club; ctx.fillRect(L, y0, Rr - L, y1 - y0); ctx.restore();
+    line([[L, y0], [L, y1]], COLOR.club, 1.1, [3, 3], 0.9); line([[Rr, y0], [Rr, y1]], COLOR.club, 1.1, [3, 3], 0.9);
+    label('Hands target', L, y0 - 12 * u, COLOR.club);
   }
   if (d === 'hand-path' && o.track) {
     const path = (a, b) => o.track.slice(a, b + 1).map((f) => hands(f));

@@ -9,7 +9,7 @@ import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 
-const VERSION = '1.11';
+const VERSION = '1.12';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -661,11 +661,12 @@ const SCREENS = {
       <div class="play"><span class="frame"></span><button id="prev" aria-label="Back one frame">${icon('prev')}</button><button class="go" aria-label="Play in slow motion">${icon('play')}</button><button id="next" aria-label="Forward one frame">${icon('next')}</button><button class="speed" aria-label="Playback speed"></button></div>
       <div id="fix"></div>
       <div style="margin-top:14px">${strip(s)}</div>
-      <div class="toggles">${[['skeleton', 'Skeleton'], ['angles', 'Angles'], ['lines', 'Lines'], ['club', 'Club']].map(([k, t]) => `<button data-layer="${k}">${t}</button>`).join('')}</div>
+      <div class="toggles">${[['skeleton', 'Skeleton'], ['angles', 'Angles'], ['lines', 'Lines'], ['club', 'Model']].map(([k, t]) => `<button data-layer="${k}">${t}</button>`).join('')}</div>
       <details class="keybox" ${S.settings.read().keyOpen === false ? '' : 'open'}><summary>What the lines mean</summary><p class="mute small" id="guide" role="status"></p></details>
       <div id="checks"></div>`;
     const canvas = $('.stage canvas'), box = $('.stage .box'), rail = $('.scrub'), prefs = S.settings.read();
-    const layers = { skeleton: true, angles: false, lines: true, club: true, ...prefs.layers };
+    // Off by default: the selected check draws what it needs. The chips add more.
+    const layers = { skeleton: false, angles: false, lines: false, club: false, ...prefs.layers2 };
     let pos = position || 'address', focus = check || null, i = s.pos[pos], clip = null, playing = false, raf, speed = prefs.speed || 4;
     const ratio = Math.min(3, devicePixelRatio || 1);
     // Zoom: pinch, drag to look around, double-tap to zoom in or back out. The box (video and overlay together) is
@@ -702,15 +703,15 @@ const SCREENS = {
       x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, canvas.width, canvas.height); x.scale(canvas.height, canvas.height);
       const path = r && ['hand-path', 'plane'].includes(checkById[focus].draw);
       const guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club }) : null;
-      drawOverlay(x, { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: lineUnit(), perIn, ...layers, guide, model: layers.club && model ? { back: model.back, down: model.down, t: model.timeOf(i), now: model.at(model.timeOf(i)) } : null, focus: atIt || path ? checkById[focus] : null, status: r?.level === 'low' ? 'unsure' : r?.status });
+      drawOverlay(x, { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: lineUnit(), perIn, ...layers, guide, model: (layers.club || path) && model ? { back: model.back, down: model.down, t: model.timeOf(i), now: model.at(model.timeOf(i)) } : null, focus: atIt || path ? checkById[focus] : null, status: r?.level === 'low' ? 'unsure' : r?.status });
       // The key lists only what's drawn on this frame.
       const keys = [], back = i > s.pos.address + 1, down = i > s.pos.top;
       if (guide?.club) keys.push(`<b style="color:#c49bff">Purple club</b>: a textbook ${s.club === 'driver' ? 'driver' : 'mid iron'}, grip at your hands and clubhead at the far end.${guide.note ? ` ${E.POSITION_NAMES[guide.position]}: ${guide.note}.` : ''} SwingLab can’t see your real club.`);
-      if (guide?.zone) keys.push(`<b style="color:#8cc8ff">Blue wedge</b>: the plane zone, between your setup shaft line and the line from the ball through your trail shoulder.${guide.ball ? ' White dot: the estimated ball.' : ''}`);
-      if (layers.club && model) { const t = model.timeOf(i); if (t > 0.02 && t <= TRUE_TIMES.follow) keys.push(`<b>White band</b>: a model swing’s hand path, scaled to your size and started from your hands at address. <b>Dashed white ring</b>: where the model’s hands are at this point${t > TRUE_TIMES.top ? '' : ' in the backswing'}. Compare it with where your hands are.`); }
+      if (guide?.zone) keys.push(`<b style="color:#8cc8ff">Blue wedge</b>: the plane zone, between your setup shaft line and the line from the ball through your trail shoulder.${guide.ball ? ' Purple dot: the estimated ball.' : ''}`);
+      if ((layers.club || path) && model) { const t = model.timeOf(i); if (t > 0.02 && t <= TRUE_TIMES.follow) keys.push(`<b style="color:#c49bff">Purple band</b>: a model swing’s hand path, scaled to your size and started from your hands at address. <b style="color:#c49bff">Dashed purple ring</b>: where the model’s hands are at this point${t > TRUE_TIMES.top ? '' : ' in the backswing'}. Compare it with where your hands are.`); }
       const pathOn = path || (layers.lines && s.view !== 'face');
       if (pathOn && back) keys.push(`<b style="color:#5fe3d2">Teal dashed curve</b>: your hands’ path going back.${down ? ` <b${path ? ` class="t-${r.level === 'low' ? 'unsure' : r.status}"` : ' style="color:#5fe3d2"'}>Solid line</b>: your hands coming down. Down outside the dashed path is over the top; under it is from the inside.` : ''}`);
-      if (focus === 'd-takehands' && atIt && s.view !== 'face') keys.push('<b>Shaded band</b>: where your hands should be at the takeaway: the target range, measured from where they were at address. The ring marks where they are now.');
+      if (focus === 'd-takehands' && atIt && s.view !== 'face') keys.push('<b style="color:#c49bff">Purple shaded band</b>: where your hands should be at the takeaway: the target range, measured from where they were at address. The ring marks where they are now.');
       if (layers.lines) keys.push(`<b style="color:#ff8fc7">Pink line</b>: where your hips were at address. <b>White line</b>: your spine${s.view !== 'face' && i !== s.pos.address ? ', dashed at address and solid now' : ''}.`);
       if (r && (atIt || path)) { const st = r.level === 'low' ? 'unsure' : r.status, name = { good: 'Green', work: 'Amber', issue: 'Red', unsure: 'Grey' }[st]; keys.push(`<b class="t-${st}">${name}</b>: ${checkById[focus].label}, the check you’ve selected (${STATUS[st].toLowerCase()}).`); }
       $('#guide').innerHTML = keys.map((k) => `<span style="display:block;margin-top:4px">${k}</span>`).join('');
@@ -768,7 +769,7 @@ const SCREENS = {
     rail.addEventListener('pointerdown', (e) => { stop(); rail.setPointerCapture(e.pointerId); drag(e); });
     rail.addEventListener('pointermove', (e) => rail.hasPointerCapture(e.pointerId) && drag(e));
     rail.addEventListener('keydown', (e) => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { stop(); frame(i + d); } });
-    $$('[data-layer]').forEach((b) => { const k = b.dataset.layer; b.setAttribute('aria-pressed', layers[k]); b.addEventListener('click', () => { layers[k] = !layers[k]; b.setAttribute('aria-pressed', layers[k]); S.settings.write({ layers }); paint(); }); });
+    $$('[data-layer]').forEach((b) => { const k = b.dataset.layer; b.setAttribute('aria-pressed', layers[k]); b.addEventListener('click', () => { layers[k] = !layers[k]; b.setAttribute('aria-pressed', layers[k]); S.settings.write({ layers2: layers }); paint(); }); });
     const ro = new ResizeObserver(size); ro.observe(box);
     {
       const stage = $('.stage'), pts = new Map();
