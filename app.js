@@ -9,7 +9,7 @@ import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 
-const VERSION = '1.13';
+const VERSION = '1.14';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -710,7 +710,9 @@ const SCREENS = {
       // The textbook club is held by the model's hands, not yours: it shows the whole ideal position.
       if (guide?.club && model) {
         const t = model.timeOf(i), at = model.at(t), dx = at[0] - guide.club.from[0], dy = at[1] - guide.club.from[1];
-        if (t <= TRUE_TIMES.follow) guide.club = { ...guide.club, from: at, to: [guide.club.to[0] + dx, guide.club.to[1] + dy] };
+        // At address and impact the clubhead belongs on the ball, wherever the model's hands are.
+        const onBall = ['address', 'impact'].includes(guide.position) && guide.ball;
+        if (t <= TRUE_TIMES.follow) guide.club = { ...guide.club, from: at, to: onBall ? guide.ball : [guide.club.to[0] + dx, guide.club.to[1] + dy] };
       }
       drawOverlay(x, { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: lineUnit(), perIn, ...layers, guide, model: (layers.club || path) && model ? { back: model.back, down: model.down, t: model.timeOf(i), now: model.at(model.timeOf(i)) } : null, focus: atIt || path ? checkById[focus] : null, status: r?.level === 'low' ? 'unsure' : r?.status });
       // The key lists only what's drawn on this frame.
