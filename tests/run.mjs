@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { simulate } from './sim.js';
 import * as E from '../engine.js';
 import * as T from '../trends.js';
+import { swingStory } from '../story.js';
 import { checkById, formatValue, formatRange, CHECKS } from '../checks.js';
 import { packTrack, unpackTrack } from '../store.js';
 
@@ -198,6 +199,24 @@ test('what to work on: frequent, big, early misses rank first; one per family; d
   assert.ok(!f.items.some((it) => it.id === 'd-ott'), 'driver swings stay out of the iron list');
   assert.equal(f.items.find((it) => it.id === 'd-knee').trend, 'better');
   assert.equal(T.focus(swings, { club: 'driver' }).items.length, 0, 'one driver swing is not enough');
+});
+
+test('swing summary: phases, the loop pattern, early extension, uncertain checks left out', () => {
+  const r = (id, position, status, side = null, level = 'high') => ({ id, position, status, side, level, severity: status === 'issue' ? 2 : status === 'work' ? 0.6 : 0 });
+  const swing = { view: 'dtl', club: 'iron', priorities: ['d-early'], tempo: { ratio: 3.1, level: 'medium' }, results: [
+    r('d-bend', 'address', 'good'), r('d-knee', 'address', 'good'), r('d-takehands', 'takeaway', 'work', 'high'),
+    r('d-topplane', 'top', 'issue', 'high'), r('d-ott', 'downswing', 'good'), r('d-early', 'impact', 'issue', 'high'),
+    r('d-balance', 'finish', 'issue', 'low', 'low'),
+  ] };
+  const st = swingStory(swing);
+  assert.deepEqual(st.phases.map((p) => p.title), ['Setup', 'Going back', 'Coming down']);
+  assert.ok(st.phases[0].good.includes('forward bend'));
+  assert.ok(st.links.some((t) => t.includes('loop')), 'out and up, then inside');
+  assert.ok(st.links.some((t) => t.includes('stand up')), 'early extension');
+  assert.ok(st.links.some((t) => t.includes('tour range')));
+  assert.equal(st.first.label, 'Early extension at impact');
+  assert.equal(st.unsure, 1);
+  assert.equal(swingStory({ view: 'face', results: [r('f-sway', 'backswing', 'good')], priorities: [] }).headline, 'A clean swing by every check SwingLab could read.');
 });
 
 // ───────────── storage ─────────────

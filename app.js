@@ -8,8 +8,9 @@ import * as S from './store.js';
 import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
+import { swingStory } from './story.js';
 
-const VERSION = '1.14';
+const VERSION = '1.15';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -57,6 +58,17 @@ function gauge(c, r) {
   const [lo, hi] = c.range, open = c.range[1] === 180, span = hi - lo, a = lo - Math.max(c.margin * 2.2, span * 0.4), b = open ? 180 : hi + Math.max(c.margin * 2.2, span * 0.4);
   const at = (v) => E.clamp(((v - a) / (b - a)) * 100, 1.5, 98.5);
   return `<div class="gauge t-${r.level === 'low' ? 'unsure' : r.status}" role="img" aria-label="${esc(formatValue(c, r.value))}, target ${esc(formatRange(c))}"><i style="left:${at(lo)}%;width:${at(hi) - at(lo)}%"></i><b style="left:${at(r.value)}%"></b></div>`;
+}
+// The written summary at the bottom of a swing's results.
+function storyHTML(s) {
+  const st = swingStory(s);
+  return `<h2>Swing summary</h2><p class="lede" style="margin-top:4px">${st.headline}</p>
+    ${st.phases.map((p) => `<h3 style="margin-top:16px">${p.title}</h3>
+      ${p.good.length ? `<p style="margin-top:4px"><span class="t-good">Working:</span> ${p.good.join(', ')}.</p>` : ''}
+      ${p.bad.map((t) => `<p style="margin-top:4px"><span class="t-work">Off:</span> ${t}</p>`).join('')}`).join('')}
+    ${st.links.length ? `<h3 style="margin-top:16px">How it fits together</h3>${st.links.map((t) => `<p style="margin-top:6px">${t}</p>`).join('')}` : ''}
+    ${st.first ? `<h3 style="margin-top:16px">Start here</h3><p style="margin-top:4px">${st.first.label}${st.first.drill ? `. Drill: ${st.first.drill}.` : '.'} Tap it under Position by position for the picture and steps.</p>` : ''}
+    ${st.unsure ? `<p class="mute small" style="margin-top:12px">${st.unsure} ${st.unsure === 1 ? 'check was' : 'checks were'} too uncertain to judge and ${st.unsure === 1 ? 'is' : 'are'} left out.</p>` : ''}`;
 }
 const verdict = (c, r) => (r.status === 'good' ? c.good : r.side === 'low' ? c.low : c.high);
 const drillsFor = (c, r) => (r.status === 'good' ? [] : r.side === 'low' ? c.lowDrills : c.highDrills);
@@ -642,6 +654,7 @@ const SCREENS = {
       <h2>Tempo</h2><p><strong style="font-size:24px">${t.ratio.toFixed(1)} to 1</strong></p>${t.level !== 'low' ? `<p class="small" style="margin-top:4px">Backswing ${t.back.toFixed(2)} s · Downswing ${t.down.toFixed(2)} s</p>` : ''}<p class="mute">Backswing time against downswing time. Most tour players fall between about 2.7 and 5.1 to 1, so use this to check you’re consistent, not to chase a number.</p><p class="mute small" style="margin-top:6px">${confidence(t.level)}${t.level === 'low' ? '. Slo-mo clips can change speed partway through, which shifts this.' : ''}</p>
       ${t.handMph ? `<h2>Hand speed</h2><p><strong style="font-size:24px">${Math.round(t.handMph)} mph</strong></p><p class="mute">The fastest your hands moved on the way down. It’s your hands, not the clubhead, which moves several times faster. Use it to compare your own swings.</p>` : ''}
       ${notes.length ? `<h2>About this video</h2>${notes.map((p) => `<div class="note">${mark('work')}<div><strong>${p.title}</strong><span>${p.text}</span></div></div>`).join('')}` : ''}
+      ${storyHTML(s)}
       <p class="mute small" style="margin-top:28px">Filmed at ${s.realFps} frames a second${s.timing.slow > 1 ? ', from a slo-mo clip' : ''}, tracked with ${s.model === 'heavy' ? 'high-accuracy' : 'standard'} tracking. SwingLab follows your body, not the club or ball, so it can’t tell you about clubface, club path or ball flight.</p>`;
     const del = $('#del'); let sure = false;
     del.addEventListener('click', async () => { if (!sure) { sure = true; del.textContent = 'Delete?'; setTimeout(() => { sure = false; if (del.isConnected) del.innerHTML = icon('trash'); }, 3000); return; } await S.deleteSwing(id); toast('Swing deleted'); go(s.batch ? 'session' : 'home', s.batch ? { batch: s.batch } : {}, { keep: false }); });
