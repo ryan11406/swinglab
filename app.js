@@ -1,5 +1,5 @@
 import * as E from './engine.js';
-import { checkById, CHECKS, formatValue, formatRange, direction } from './checks.js';
+import { checkFor, CLUBS, checkById, CHECKS, formatValue, formatRange, direction } from './checks.js';
 import { golferAt, project, figureSVG, figureShapes, TRUE_TIMES } from './body.js';
 import { drawOverlay, COLOR } from './overlay.js';
 import * as Pose from './pose.js';
@@ -7,8 +7,9 @@ import * as M from './media.js';
 import * as S from './store.js';
 import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
+import { findStick } from './stickfind.js';
 
-const VERSION = '1.4';
+const VERSION = '1.5';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -95,7 +96,7 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
 
 let swingNow = null; // the swing on screen
 function openCheck(id) {
-  const c = checkById[id], r = swingNow?.results.find((m) => m.id === id);
+  const c = checkFor(id, swingNow?.club), r = swingNow?.results.find((m) => m.id === id);
   if (!r) return;
   const ds = drillsFor(c, r), low = r.level === 'low';
   openSheet(`
@@ -157,7 +158,7 @@ const SCREENS = {
   async home(_, live) {
     const [swings, jobs, heavy] = await Promise.all([S.listSwings(), S.listJobs().catch(() => []), Pose.heavyReady()]), last = swings[0];
     if (!live()) return;
-    const p = last?.priorities[0], c = p && checkById[p], r = p && last.results.find((m) => m.id === p), prefs = S.settings.read();
+    const p = last?.priorities[0], c = p && checkFor(p, last.club), r = p && last.results.find((m) => m.id === p), prefs = S.settings.read();
     const offer = !heavy && !prefs.accuracyAsked && swings.length > 0;
     app.innerHTML = `
       <div class="hero"><h1>SwingLab</h1>${heroArt()}</div>
@@ -170,26 +171,29 @@ const SCREENS = {
       ${swings.length ? `<h2>Recent</h2>${groupedRows(swings, 4)}` : `<h2>Two camera angles, two sets of checks</h2><p class="mute">Face-on shows sway, weight shift and head movement. Down the line shows posture, early extension and hand path. Film both to get the full picture.</p>`}`;
     $('#resume')?.addEventListener('click', () => {
       M.unlockSound();
-      go('batch', { items: jobs.map((j) => ({ file: j.file, name: j.name, view: j.view, source: j.source, batch: j.batch, stick: j.stick, range: j.range, created: j.created, jobId: j.id })), autostart: true });
+      go('batch', { items: jobs.map((j) => ({ file: j.file, name: j.name, view: j.view, source: j.source, batch: j.batch, stick: j.stick, club: j.club, range: j.range, created: j.created, jobId: j.id })), autostart: true });
     });
     $('#drop')?.addEventListener('click', async () => { for (const j of jobs) dropJob(j.id); await S.clearJobs().catch(() => {}); go('home', {}, { keep: false }); });
     $('#later')?.addEventListener('click', () => { S.settings.write({ accuracyAsked: true }); go('home', {}, { keep: false }); });
   },
 
   view() {
-    const hand = S.settings.read().hand;
+    const { hand, club = 'iron' } = S.settings.read();
     app.innerHTML = `${bar()}
-      <h1>Where is the camera?</h1><p class="lede">Each angle has its own checks, so this choice matters.</p>
+      <h1>What are you hitting?</h1><p class="lede">Driver swings are set up differently: wider stance, more tilt, ball forward. SwingLab uses targets to match.</p>
+      <div class="choice" id="club" style="margin-top:12px">${Object.entries(CLUBS).map(([k, t]) => `<button data-v="${k}" aria-pressed="${k === club}">${t}</button>`).join('')}</div>
+      <h1 style="margin-top:26px">Where is the camera?</h1><p class="lede">Each angle has its own checks, so this choice matters.</p>
       <div class="views">
         <button data-go="source" data-arg='{"view":"face"}'>${figureSVG('face', 0, { hand, ball: true })}<strong>Face-on</strong><span>Camera faces your chest</span></button>
         <button data-go="source" data-arg='{"view":"dtl"}'>${figureSVG('dtl', 0, { hand, ball: true, box: hand === 'left' ? '-0.95 -1.95 1.5 2.02' : undefined })}<strong>Down the line</strong><span>Camera behind you, looking at the target</span></button>
       </div>`;
+    $$('#club button').forEach((b) => b.addEventListener('click', () => { S.settings.write({ club: b.dataset.v }); $$('#club button').forEach((k) => k.setAttribute('aria-pressed', k === b)); }));
   },
 
   source({ view }) {
     const face = view === 'face';
     app.innerHTML = `${bar()}
-      <h1>${VIEW[view]}</h1>
+      <h1>${VIEW[view]}</h1><p class="mute" style="margin-top:4px">${CLUBS[S.settings.read().club || 'iron']}. <button class="text" data-go="view" style="display:inline;padding:0;min-height:0">Change</button></p>
       <div class="place">${placement(view)}<ul>${(face
     ? ['Straight out from your chest, level with the ball', 'About 10 feet away, at hand height', 'Phone upright and still, whole body in view']
     : ['On the line through your hands, aimed at the target', 'About 10 feet behind, at hand height', 'Phone upright and still, whole body in view']).map((t) => `<li>${t}</li>`).join('')}</ul></div>
@@ -275,14 +279,14 @@ const SCREENS = {
 
   // session: hands-free. Every swing is captured, analyzed and saved without touching the phone, all in one session.
   async live({ view, session = false }) {
-    const prefs = S.settings.read(), hand = prefs.hand, batch = session ? newId() : null, kept = [];
+    const prefs = S.settings.read(), hand = prefs.hand, club = prefs.club || 'iron', batch = session ? newId() : null, kept = [];
     let skipped = 0, lastNote = '';
     app.className = 'full';
     app.innerHTML = `<div class="cam"><video playsinline muted></video><div class="guide">${guide(view, hand)}</div>
       <div class="headline">${session ? '<button id="end" aria-label="End the session" style="font-weight:700;padding:0 10px">Done</button>' : `<button data-back aria-label="Close camera">${icon('close')}</button>`}<p class="say" role="status">Starting the camera</p><button id="flip" aria-label="Switch camera">${icon('flip')}</button></div>
       ${view === 'dtl' ? '<canvas class="stickview" aria-hidden="true"></canvas><button id="stk" class="stickchip" aria-pressed="false">Stick: off</button>' : ''}
       <div class="foot"><span id="rate"></span><button class="rec" aria-label="Record by hand" disabled><i></i></button><span id="tally">${session ? 'Hands-free session' : 'Auto-detect is on'}</span></div></div>`;
-    let liveStick = null, marking = false; // an alignment stick, marked on the live picture
+    let liveStick = null, marking = false, liveHorizon = null; // an alignment stick, marked on the live picture
     const box = $('.cam'), video = $('video', box), say = $('.say'), rec = $('.rec'), cam = new M.Camera(video);
     let on = true, manual = false, facing = 'environment', lock, raf;
     const tell = (a, b = '') => { const html = `${a}${b ? `<small>${b}</small>` : ''}`; if (say.dataset.t !== html) { say.dataset.t = html; say.innerHTML = html; } };
@@ -309,11 +313,11 @@ const SCREENS = {
     const another = async (blob) => {
       paused = true; rec.disabled = true; box.className = 'cam live-settle';
       tell(`Analyzing swing ${kept.length + skipped + 1}`, 'Set up your next ball');
-      const job = { id: newId(), file: blob, name: `Session swing ${kept.length + skipped + 1}`, view, source: 'live', batch, stick: liveStick, range: null, created: Date.now() };
+      const job = { id: newId(), file: blob, name: `Session swing ${kept.length + skipped + 1}`, view, source: 'live', batch, stick: liveStick, club, range: null, created: Date.now() };
       S.putJob(job).catch(() => {});
       try {
         const model = await accuracy();
-        const res = await M.analyzeClip(blob, { view, hand, heightIn: prefs.heightIn, stick: liveStick, model, stopped: () => !on, step: (f) => { if (on) tell(`Analyzing swing ${kept.length + skipped + 1}`, `${Math.round(f * 100)}% · set up your next ball`); } });
+        const res = await M.analyzeClip(blob, { view, hand, heightIn: prefs.heightIn, stick: liveStick, club, model, stopped: () => !on, step: (f) => { if (on) tell(`Analyzing swing ${kept.length + skipped + 1}`, `${Math.round(f * 100)}% · set up your next ball`); } });
         if (!on) return;
         if (res.ok) {
           const swing = makeSwing(res, { view, source: 'live', prefs, batch, model });
@@ -326,7 +330,7 @@ const SCREENS = {
       if (!on) return;
       watch?.reset(); state = ''; cam.roll(); rec.disabled = false; paused = false;
     };
-    const finish = (blob) => (session ? another(blob) : go('working', { view, file: blob, source: 'live', stick: liveStick }, { keep: false }));
+    const finish = (blob) => (session ? another(blob) : go('working', { view, file: blob, source: 'live', stick: liveStick, club }, { keep: false }));
 
     // Alignment stick: turn on, tap its near and far ends on the picture, and every swing is measured against it.
     const sv = $('.stickview'), chip = $('#stk');
@@ -350,6 +354,9 @@ const SCREENS = {
           g.lineWidth = 1; g.beginPath(); g.moveTo(x - 15, y); g.lineTo(x - 4, y); g.moveTo(x + 4, y); g.lineTo(x + 15, y); g.moveTo(x, y - 15); g.lineTo(x, y - 4); g.moveTo(x, y + 4); g.lineTo(x, y + 15); g.stroke();
         }
       };
+      if (marking && liveHorizon !== null) { // where the horizon is, from the tilt sensor or the picture
+        const y = toScreen([0, liveHorizon])[1]; g.strokeStyle = 'rgba(241,244,234,0.6)'; g.lineWidth = 1.5; g.setLineDash([8, 8]); g.beginPath(); g.moveTo(0, y); g.lineTo(m.W, y); g.stroke(); g.setLineDash([]);
+      }
       mark();
       if (loupeAt) { // three times closer, in the top corner away from your finger
         const [px, py] = toScreen(loupeAt), R = Math.min(120, m.W * 0.3), z = 3, lx = px < m.W / 2 ? m.W - R - 12 : R + 12, ly = py < m.H / 2 ? m.H - R - 230 : R + 120; // away from your finger and the controls
@@ -370,16 +377,38 @@ const SCREENS = {
       if (liveStick) { liveStick = null; setChip(); paintStick(); toast('Alignment measured against the camera’s line'); return; }
       marking = true; const pts = [], layer = document.createElement('div'); layer.className = 'taplayer'; box.append(layer);
       let drag = -1, raf2 = 0;
-      tell('Tap the near end of your stick', 'The end closest to the camera'); chip.textContent = 'Cancel';
+      tell('Looking for your stick', 'Hold the phone still'); chip.textContent = 'Cancel';
+      // The horizon: from the phone's tilt sensor if allowed, otherwise from the picture.
+      liveHorizon = null;
+      const sensor = () => new Promise((ok) => {
+        const on = (e) => { removeEventListener('deviceorientation', on); ok(Number.isFinite(e.beta) ? 0.5 + E.FOCAL * Math.tan(((e.beta - 90) * Math.PI) / 180) : null); };
+        addEventListener('deviceorientation', on); setTimeout(() => { removeEventListener('deviceorientation', on); ok(null); }, 800);
+      });
+      const askSensor = window.DeviceOrientationEvent?.requestPermission ? DeviceOrientationEvent.requestPermission().catch(() => 'denied') : Promise.resolve('granted');
+      (async () => {
+        const allowed = await askSensor;
+        const tilt = allowed === 'granted' ? await sensor() : null;
+        let found = null;
+        try {
+          const k = 640 / video.videoHeight, g = Object.assign(document.createElement('canvas'), { width: Math.round(video.videoWidth * k), height: 640 }).getContext('2d', { willReadFrequently: true });
+          g.drawImage(video, 0, 0, g.canvas.width, g.canvas.height);
+          found = findStick(g.getImageData(0, 0, g.canvas.width, g.canvas.height));
+        } catch { found = null; }
+        if (!marking) return;
+        liveHorizon = tilt !== null && tilt > 0.05 && tilt < 0.95 ? tilt : found?.horizon ?? null;
+        if (found?.found && !pts.length) pts.push(found.candidates[0].a, found.candidates[0].b);
+        paintStick(pts); update();
+        if (found?.found) tell('Found your stick', 'Check the dashed line sits on it, drag an end if not, then tap Use this stick');
+      })();
       const done = (ok) => { marking = false; layer.remove(); loupeAt = null; state = ''; chip.onclick = null; setChip(); paintStick(); if (ok) toast('Stick marked. Swing when ready'); };
-      const valid = () => pts.length === 2 && Number.isFinite(E.stickAim({ a: pts[0], b: pts[1] }, { width: aspect(), hand }));
+      const valid = () => pts.length === 2 && Number.isFinite(E.stickAim({ a: pts[0], b: pts[1], h: liveHorizon ?? 0.5 }, { width: aspect(), hand }));
       const update = () => {
         if (pts.length < 2) tell(pts.length ? 'Now tap the far end' : 'Tap the near end of your stick', pts.length ? 'Further down the line, higher in the picture' : 'The end closest to the camera');
         else if (valid()) tell('Drag the ends to line it up', 'Then tap Use this stick');
         else tell('That doesn’t run away from the camera', 'Near end low in the picture, far end higher up');
         chip.textContent = valid() ? 'Use this stick' : 'Cancel';
       };
-      chip.onclick = () => { if (!marking) return; if (valid()) { liveStick = { a: pts[0], b: pts[1] }; done(true); } else done(false); };
+      chip.onclick = () => { if (!marking) return; if (valid()) { liveStick = { a: pts[0], b: pts[1], h: liveHorizon ?? 0.5 }; done(true); } else done(false); };
       const toPicture = (e) => { const m = fit(), r = video.getBoundingClientRect(), sx0 = e.clientX - r.left, sx = m.flip ? m.W - sx0 : sx0; return [(sx - m.ox) / m.sc / m.vh, (e.clientY - r.top - m.oy) / m.sc / m.vh]; };
       const live2 = () => { if (!marking) return; paintStick(pts); if (loupeAt) raf2 = requestAnimationFrame(live2); }; // keep the magnifier moving with the video
       layer.addEventListener('pointerdown', (e) => {
@@ -426,9 +455,9 @@ const SCREENS = {
   },
 
   async working(arg, live) {
-    const { view, file, range, source, scan, stick = null } = arg, prefs = S.settings.read(), model = await accuracy();
+    const { view, file, range, source, scan, stick = null } = arg, prefs = S.settings.read(), model = await accuracy(), club = arg.club || prefs.club || 'iron';
     // Saved first, so if iOS closes SwingLab part way, Home offers to finish it.
-    const job = { id: newId(), file, name: file.name || (source === 'live' ? 'Live swing' : 'Video'), view, source, batch: null, stick, range: range || null, created: Date.now() };
+    const job = { id: newId(), file, name: file.name || (source === 'live' ? 'Live swing' : 'Video'), view, source, batch: null, stick, club, range: range || null, created: Date.now() };
     S.putJob(job).catch(() => {});
     app.className = 'full';
     app.innerHTML = `<div class="working"><canvas></canvas><div class="low"><h2 style="margin:0" id="what">Opening the video</h2><div class="meter"><i></i></div><p class="mute small">${sound.on() ? 'Keep SwingLab open. It’ll chime when it’s done.' : 'Keep SwingLab open until it’s done.'}</p><button class="text" data-go="source" data-arg='${JSON.stringify({ view })}'>Cancel</button></div></div>`;
@@ -436,7 +465,7 @@ const SCREENS = {
     const out = $('.working canvas'), x = out.getContext('2d'); let n = 0;
     let result;
     try {
-      result = await M.analyzeClip(file, { view, hand: prefs.hand, heightIn: prefs.heightIn, range, scan, stick, model, stopped: () => !live(), step: (f, text, frame, p) => {
+      result = await M.analyzeClip(file, { view, hand: prefs.hand, heightIn: prefs.heightIn, range, scan, stick, club, model, stopped: () => !live(), step: (f, text, frame, p) => {
         if (!live()) return;
         $('#what').textContent = text; $('.meter i').style.width = `${f * 100}%`;
         if (!frame || n++ % 2) return;
@@ -495,9 +524,9 @@ const SCREENS = {
       for (const r of rows) {
         if (r.jobId || halt()) continue;
         r.state = 'Saving the queue'; paint();
-        const job = { id: newId(), file: r.file, name: r.name, view: r.view || view, source: r.source || 'upload', batch: r.batch === undefined ? batch : r.batch, stick: r.stick || null, range: r.range || null, created: Date.now() + r.k };
+        const job = { id: newId(), file: r.file, name: r.name, view: r.view || view, source: r.source || 'upload', batch: r.batch === undefined ? batch : r.batch, stick: r.stick || null, club: r.club || prefs.club || 'iron', range: r.range || null, created: Date.now() + r.k };
         try { await S.putJob(job); r.jobId = job.id; } catch { /* no room: carry on without the safety net */ }
-        Object.assign(r, { view: job.view, source: job.source, batch: job.batch }); r.state = 'Waiting'; paint();
+        Object.assign(r, { view: job.view, source: job.source, batch: job.batch, club: job.club }); r.state = 'Waiting'; paint();
       }
       for (const r of rows) {
         if (halt()) break;
@@ -520,7 +549,7 @@ const SCREENS = {
             if (halt()) break;
             if (prog.done.includes(w)) continue; // finished before iOS closed the app
             const win = scan.swings[w], label = scan.swings.length > 1 ? `Swing ${w + 1} of ${scan.swings.length}` : 'Swing';
-            const res = await M.analyzeClip(r.file, { view: v, hand: prefs.hand, heightIn: prefs.heightIn, range: [win.start, win.end], scan, stick: r.stick || null, model, stopped: halt, step: (f, text, frame, p) => {
+            const res = await M.analyzeClip(r.file, { view: v, hand: prefs.hand, heightIn: prefs.heightIn, range: [win.start, win.end], scan, stick: r.stick || null, club: r.club || prefs.club || 'iron', model, stopped: halt, step: (f, text, frame, p) => {
               say(r, `${label}: ${text.toLowerCase()} ${Math.round(f * 100)}%`);
               $('#all i').style.width = `${((rows.indexOf(r) + (w + f) / scan.swings.length) / rows.length) * 100}%`;
               preview(frame, p, v);
@@ -565,7 +594,7 @@ const SCREENS = {
     const swings = all.filter((s) => s.batch === batch).sort((a, b) => a.date - b.date);
     if (!swings.length) return go('history', {}, { keep: false });
     const sum = T.sessionSummary(swings), top = sum.top[0];
-    const rows = sum.checks.filter((c) => c.n >= 2).map((c) => ({ ...c, check: checkById[c.id] }));
+    const rows = sum.checks.filter((c) => c.n >= 2).map((c) => ({ ...c, check: checkFor(c.id, swings[0].club) }));
     app.innerHTML = `<div class="bar"><button data-go="home">${icon('back')}Home</button><strong>Session</strong><span style="width:60px"></span></div>
       <h1>${swings.length} ${swings.length === 1 ? 'swing' : 'swings'}</h1><p class="mute" style="margin-top:6px">${when(swings[0].date)}</p>
       ${top ? `<h2>Came up most</h2><button class="next" data-go="results" data-arg='${JSON.stringify({ id: swings.find((s) => s.priorities[0] === top.id).id })}'><strong>${checkById[top.id].label} ${IN[checkById[top.id].position]}</strong><strong>${top.n} of ${swings.length}</strong><span class="p">The top thing to work on in ${top.n === 1 ? 'one swing' : `${top.n} swings`}.</span></button>` : '<h2>Nothing stood out</h2><p class="mute">No swing had a confident reading outside its target.</p>'}
@@ -596,10 +625,10 @@ const SCREENS = {
     if (!live()) return;
     if (!s) return go('home', {}, { keep: false });
     swingNow = s;
-    const pr = s.priorities.map((p) => [checkById[p], s.results.find((r) => r.id === p)]), t = s.tempo, notes = s.problems;
+    const pr = s.priorities.map((p) => [checkFor(p, s.club), s.results.find((r) => r.id === p)]), t = s.tempo, notes = s.problems;
     // A swing from a session goes back to that session's report, not home.
     const up = s.batch ? `<button data-go="session" data-arg='${JSON.stringify({ batch: s.batch })}'>${icon('back')}Session</button>` : `<button data-go="home">${icon('back')}Home</button>`;
-    app.innerHTML = `<div class="bar">${up}<strong>${VIEW[s.view]}</strong><button id="del" class="danger" aria-label="Delete this swing">${icon('trash')}</button></div>
+    app.innerHTML = `<div class="bar">${up}<strong>${VIEW[s.view]}${s.club === 'driver' ? ' · Driver' : ''}</strong><button id="del" class="danger" aria-label="Delete this swing">${icon('trash')}</button></div>
       <h1>${pr.length ? (pr.length === 1 ? 'One thing to work on' : `${['', '', 'Two', 'Three'][pr.length]} things to work on`) : 'Nothing stands out'}</h1>
       <p class="mute" style="margin-top:6px">${when(s.date)}</p>
       ${pr.length ? `<ol class="prio" style="margin-top:18px">${pr.map(([c, r], i) => `<li><button class="head" data-check="${c.id}"><span class="n">${i + 1}</span><span class="name">${c.label}</span><span class="v t-${r.status}">${formatValue(c, r.value)}</span><span class="where">${E.POSITION_NAMES[c.position]}, target ${formatRange(c)}</span></button>${gauge(c, r)}<p>${verdict(c, r)}</p><button class="text" data-check="${c.id}">How to fix it</button></li>`).join('')}</ol>`
@@ -643,9 +672,13 @@ const SCREENS = {
       const r = focus && s.results.find((m) => m.id === focus), atIt = r && i === s.pos[checkById[focus].position];
       x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, canvas.width, canvas.height); x.scale(canvas.height, canvas.height);
       const path = r && ['hand-path', 'plane'].includes(checkById[focus].draw);
-      const guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i }) : null;
+      const guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club }) : null;
       drawOverlay(x, { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: 1 / (canvas.height / ratio), ...layers, guide, focus: atIt || path ? checkById[focus] : null, status: r?.level === 'low' ? 'unsure' : r?.status });
-      $('#guide').textContent = guide ? `Club guide${guide.position ? `, ${E.POSITION_NAMES[guide.position].toLowerCase()}` : ''}: ${guide.note || 'not shown at the finish.'}${s.view === 'dtl' ? ' Shaded: the plane zone, between your setup shaft line and the line from the ball through your trail shoulder.' : ''} A textbook mid-iron drawn from your hands. SwingLab can’t see your club.` : '';
+      const keys = [];
+      if (guide) keys.push(`<b class="t-work">Gold club</b>: a textbook ${s.club === 'driver' ? 'driver' : 'mid iron'}, grip at your hands and clubhead at the far end${guide.position ? `. ${E.POSITION_NAMES[guide.position]}: ${guide.note || 'not shown at the finish'}` : `. ${guide.note}`}. SwingLab can’t see your real club.`);
+      if (guide?.zone) keys.push('<b style="color:#8cc8ff">Blue wedge</b>: the plane zone, between your setup shaft line and the line from the ball through your trail shoulder. White dot: the estimated ball.');
+      if (path) keys.push('<b>White dashed curve</b>: your hands’ path going back. <b>Solid line</b>: your hands coming down. Down outside the dashed path is over the top; under it is from the inside.');
+      $('#guide').innerHTML = keys.map((k) => `<span style="display:block;margin-top:4px">${k}</span>`).join('');
       const key = E.POSITIONS.find((p) => s.pos[p] === i);
       $('.stage .now').textContent = key ? E.POSITION_NAMES[key] : '';
       $('.frame').textContent = `${i + 1} of ${track.length}`;
@@ -677,7 +710,7 @@ const SCREENS = {
       const b = $(`.strip [data-pos="${p}"]`), st = $('.strip'); st.scrollTo({ left: b.offsetLeft - st.clientWidth / 2 + b.clientWidth / 2, behavior: 'smooth' });
       const rs = s.results.filter((r) => r.position === p);
       if (!focus || checkById[focus]?.position !== p) focus = (rs.find((r) => r.status !== 'good' && r.level !== 'low') || rs[0])?.id || null;
-      $('#checks').innerHTML = rs.length ? `<ul class="rows">${rs.map((r) => { const c = checkById[r.id], low = r.level === 'low'; return `<li><button class="check" data-check="${r.id}">${mark(low ? 'unsure' : r.status)}<h3>${c.label}</h3><span class="v t-${low ? 'unsure' : r.status}">${formatValue(c, r.value)}</span><span class="d">${low ? 'Too uncertain to judge.' : r.status === 'good' ? c.good : verdict(c, r)}</span><span class="d">${confidence(r.level)}. Target ${formatRange(c)}</span></button></li>`; }).join('')}</ul>` : '<p class="mute">The joints needed here weren’t clear enough to measure.</p>';
+      $('#checks').innerHTML = rs.length ? `<ul class="rows">${rs.map((r) => { const c = checkFor(r.id, s.club), low = r.level === 'low'; return `<li><button class="check" data-check="${r.id}">${mark(low ? 'unsure' : r.status)}<h3>${c.label}</h3><span class="v t-${low ? 'unsure' : r.status}">${formatValue(c, r.value)}</span><span class="d">${low ? 'Too uncertain to judge.' : r.status === 'good' ? c.good : verdict(c, r)}</span><span class="d">${confidence(r.level)}. Target ${formatRange(c)}</span></button></li>`; }).join('')}</ul>` : '<p class="mute">The joints needed here weren’t clear enough to measure.</p>';
       ticks(); if (move) frame(s.pos[p]); else { paint(); offer(); }
     }
     function stop() { if (!playing) return; playing = false; cancelAnimationFrame(raf); clip?.video.pause(); $('.go').innerHTML = icon('play'); $('.go').setAttribute('aria-label', 'Play in slow motion'); }
@@ -793,13 +826,16 @@ const SCREENS = {
     const mates = s.batch ? (await S.listSwings()).filter((q) => q.batch === s.batch && q.view === 'dtl') : [s];
     let everyone = all ?? (mates.length > 1 && s.source === 'live');
     const pts = s.stick ? [s.stick.a, s.stick.b] : [];
+    let horizon = Number.isFinite(s.stick?.h) ? s.stick.h : 0.5, auto = null, pick = 0;
     app.innerHTML = `${bar('Alignment stick')}
-      <p class="lede" style="margin-top:4px">Tap the end of your stick nearest the camera, then the far end. Drag either end to line it up; a magnifier shows what’s under your finger. Alignment is then measured against the stick, not the camera’s line.</p>
+      <p class="lede" style="margin-top:4px">SwingLab looks for your stick and the horizon. Check the dashed line sits on the stick; if not, drag its ends or tap the stick’s near end, then its far end. A magnifier shows what’s under your finger.</p>
       <div class="stage" style="--aspect:${s.width}"><div class="box"><canvas id="pic"></canvas></div></div>
       <p class="small" id="read" role="status" style="margin-top:10px;text-align:center"></p>
+      <p class="mute small" id="auto" style="text-align:center"></p>
+      <div class="stack" style="margin-top:4px"><button class="text" id="other" hidden>Not it? Try another line</button></div>
       ${mates.length > 1 ? `<div class="choice" id="who"><button data-v="one" aria-pressed="${!everyone}">This swing</button><button data-v="all" aria-pressed="${everyone}">All ${mates.length} in this session</button></div><p class="mute small">Use all if the camera and stick didn’t move during the session.</p>` : ''}
       <div class="stack"><button class="main" id="ok" disabled>Save</button>${s.stick ? '<button class="second" id="off">Remove the stick</button>' : ''}<button class="text" id="redo">Start the taps again</button></div>
-      <p class="mute small" style="margin-top:12px">For this to work, the phone should be upright and level, not tilted up or down.</p>`;
+      <p class="mute small" style="margin-top:12px">The dashed level line is the horizon, where the ground would meet the sky far away. If the phone was tilted, it won’t be across the middle: drag it to the far edge of the range.</p>`;
     const cv = $('#pic'), cx = cv.getContext('2d'), H = 1000;
     cv.height = H; cv.width = Math.round(H * s.width);
     let img = null;
@@ -808,18 +844,42 @@ const SCREENS = {
     }
     if (!img && s.thumbs?.address) img = await new Promise((ok) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => ok(null); im.src = s.thumbs.address; });
     if (!live()) return;
-    const stick = () => (pts.length === 2 ? { a: pts[0], b: pts[1] } : null);
+    const stick = () => (pts.length === 2 ? { a: pts[0], b: pts[1], h: horizon } : null);
+    // Look for the stick and the horizon in the setup frame. Whatever it finds, you can correct.
+    if (img) {
+      try {
+        const k = 640 / (img.height || img.naturalHeight), small = document.createElement('canvas');
+        small.height = 640; small.width = Math.round((img.width || img.naturalWidth) * k);
+        const g = small.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, small.width, small.height);
+        const f = track[s.pos.address];
+        auto = findStick(g.getImageData(0, 0, small.width, small.height), { pose: { p: f.p, R: E.roles(s.hand) } });
+        if (!s.stick) {
+          if (auto.horizon !== null) horizon = auto.horizon;
+          if (auto.found) pts.push(auto.candidates[0].a, auto.candidates[0].b);
+        }
+      } catch { auto = null; }
+    }
+    const say = () => {
+      const msg = !auto ? '' : s.stick ? 'Your saved stick is shown.' : auto.found ? 'Found your stick automatically. Check the dashed line sits on it, and drag an end if not.'
+        : 'Couldn’t pick out the stick for sure, so tap its two ends.';
+      const hz = !auto || s.stick ? '' : auto.horizon !== null ? ` Horizon found from ${auto.horizonFrom === 'lines' ? 'lines on the ground' : 'the far edge of the range'}.` : ' Couldn’t find the horizon: drag the level dashed line to the far edge of the range.';
+      $('#auto').textContent = msg + hz;
+      $('#other').hidden = !(auto && auto.candidates.length > 1);
+    };
+    say();
     let dragging = -1, loupe = null; // loupe: the point being dragged, shown magnified
     const u = (px) => px / H; // canvas pixels to picture heights
     const scene = (g) => { // everything drawn over the picture: horizon, stick line, points
-      g.strokeStyle = 'rgba(241,244,234,0.35)'; g.lineWidth = u(1.5); g.setLineDash([u(8), u(8)]);
-      g.beginPath(); g.moveTo(0, 0.5); g.lineTo(s.width, 0.5); g.stroke();
+      g.strokeStyle = 'rgba(241,244,234,0.7)'; g.lineWidth = u(1.5); g.setLineDash([u(8), u(8)]);
+      g.beginPath(); g.moveTo(0, horizon); g.lineTo(s.width, horizon); g.stroke(); g.setLineDash([]);
+      g.fillStyle = 'rgba(241,244,234,0.85)'; g.beginPath(); g.roundRect(s.width - u(46), horizon - u(9), u(40), u(18), u(9)); g.fill(); // grab handle
+      g.strokeStyle = '#10211f'; g.lineWidth = u(1.5); g.beginPath(); g.moveTo(s.width - u(36), horizon - u(3)); g.lineTo(s.width - u(16), horizon - u(3)); g.moveTo(s.width - u(36), horizon + u(3)); g.lineTo(s.width - u(16), horizon + u(3)); g.stroke();
       if (pts.length === 2) {
         const [n, f] = pts[0][1] >= pts[1][1] ? pts : [pts[1], pts[0]], rise = n[1] - f[1];
-        if (rise > 0.015) { // carried on to the horizon, faintly
-          const vx = n[0] + ((f[0] - n[0]) * (n[1] - 0.5)) / rise;
+        if (rise > 0.015 && f[1] > horizon) { // carried on to the horizon, faintly
+          const vx = n[0] + ((f[0] - n[0]) * (n[1] - horizon)) / rise;
           g.strokeStyle = 'rgba(140,200,255,0.4)'; g.lineWidth = u(1.5); g.setLineDash([u(4), u(6)]);
-          g.beginPath(); g.moveTo(f[0], f[1]); g.lineTo(vx, 0.5); g.stroke();
+          g.beginPath(); g.moveTo(f[0], f[1]); g.lineTo(vx, horizon); g.stroke();
         }
         // Thin and dashed, so the real stick shows through the gaps.
         g.strokeStyle = '#8cc8ff'; g.lineWidth = u(2.5); g.setLineDash([u(10), u(7)]);
@@ -847,7 +907,7 @@ const SCREENS = {
         scene(cx); cx.restore();
         cx.strokeStyle = '#f1f4ea'; cx.lineWidth = u(2); cx.beginPath(); cx.arc(cxl, cyl, R, 0, 7); cx.stroke();
       }
-      const a = E.stickAim(stick(), { width: s.width, hand: s.hand });
+      const a = E.stickAim(stick(), { width: s.width, hand: s.hand }); say?.();
       $('#read').textContent = pts.length < 2 ? (pts.length ? 'Now tap the far end.' : 'Tap the end of the stick nearest the camera.')
         : Number.isFinite(a) ? `Your stick points ${Math.abs(a) < 0.5 ? 'straight down the camera’s line' : `${Math.abs(a).toFixed(0)}° ${a > 0 ? 'left' : 'right'} of the camera’s line`}. Drag either end to fine-tune.`
         : 'Those points don’t run away from the camera. Put the near end low in the picture and the far end higher up.';
@@ -856,14 +916,25 @@ const SCREENS = {
     draw();
     cv.style.touchAction = 'none'; // dragging a point mustn't scroll the page
     const at = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.height, (e.clientY - r.top) / r.height]; };
+    let movingHorizon = false;
     cv.addEventListener('pointerdown', (e) => {
       const q = at(e), near = pts.map((p) => Math.hypot(p[0] - q[0], p[1] - q[1]));
+      // Near the dashed level line, and not near a stick end: move the horizon.
+      if (Math.abs(q[1] - horizon) < 0.025 && !near.some((d) => d < 0.04)) { movingHorizon = true; cv.setPointerCapture(e.pointerId); return; }
       if (pts.length < 2 && !(pts.length && near[0] < 0.04)) { pts.push(q); dragging = pts.length - 1; }
       else dragging = near.indexOf(Math.min(...near)); // grab the nearest end; a tap elsewhere pulls it there
       pts[dragging] = q; loupe = q; cv.setPointerCapture(e.pointerId); draw();
     });
-    cv.addEventListener('pointermove', (e) => { if (dragging < 0) return; pts[dragging] = loupe = at(e); draw(); });
-    const drop = () => { dragging = -1; loupe = null; draw(); };
+    cv.addEventListener('pointermove', (e) => {
+      if (movingHorizon) { horizon = Math.min(0.97, Math.max(0.05, at(e)[1])); draw(); return; }
+      if (dragging < 0) return; pts[dragging] = loupe = at(e); draw();
+    });
+    const drop = () => { dragging = -1; loupe = null; movingHorizon = false; draw(); };
+    $('#other').addEventListener('click', () => {
+      if (!auto?.candidates.length) return;
+      pick = (pick + 1) % auto.candidates.length; const c = auto.candidates[pick];
+      pts.length = 0; pts.push(c.a, c.b); draw();
+    });
     cv.addEventListener('pointerup', drop); cv.addEventListener('pointercancel', drop);
     $('#redo').addEventListener('click', () => { pts.length = 0; draw(); });
     $$('#who button').forEach((b) => b.addEventListener('click', () => { everyone = b.dataset.v === 'all'; $$('#who button').forEach((k) => k.setAttribute('aria-pressed', k === b)); }));
@@ -881,28 +952,32 @@ const SCREENS = {
   },
 
   async trends(arg = {}, live) {
-    let { view = null, metric = null, span = 90 } = arg;
-    const all = await S.listSwings();
+    let { view = null, metric = null, span = 90, club = null } = arg;
+    const every = await S.listSwings();
     if (!live()) return;
-    view ||= all[0]?.view || 'face';
+    club ||= every[0]?.club || 'iron';
+    const all = T.ofClub(every, club); // irons and driver have different targets, so they're tracked apart
+    view ||= all[0]?.view || every[0]?.view || 'face';
     const since = span ? Date.now() - span * 864e5 : 0, mine = all.filter((s) => s.view === view), inSpan = mine.filter((s) => s.date >= since);
     const days = new Set(mine.map((s) => T.dayKey(s.date))).size;
     const head = `<h1>Trends</h1>
-      <div class="choice" style="margin-top:16px" id="tv">${[['face', 'Face-on'], ['dtl', 'Down the line']].map(([v, t]) => `<button data-v="${v}" aria-pressed="${v === view}">${t}</button>`).join('')}</div>`;
+      <div class="choice" style="margin-top:16px" id="tc">${Object.entries(CLUBS).map(([k, t]) => `<button data-v="${k}" aria-pressed="${k === club}">${t}</button>`).join('')}</div>
+      <div class="choice" id="tv">${[['face', 'Face-on'], ['dtl', 'Down the line']].map(([v, t]) => `<button data-v="${v}" aria-pressed="${v === view}">${t}</button>`).join('')}</div>`;
     if (mine.length < 2) {
       app.innerHTML = `${head}<p class="lede">Trends need a few ${VIEW[view].toLowerCase()} swings, ideally across several days. Bulk-import a practice session to get started.</p><div class="stack"><button class="main" data-go="source" data-arg='${JSON.stringify({ view })}'>Analyze swings</button></div>`;
-      $$('#tv button').forEach((b) => b.addEventListener('click', () => go('trends', { view: b.dataset.v }, { keep: false })));
+      $$('#tv button').forEach((b) => b.addEventListener('click', () => go('trends', { view: b.dataset.v, club }, { keep: false })));
+      $$('#tc button').forEach((b) => b.addEventListener('click', () => go('trends', { view, club: b.dataset.v }, { keep: false })));
       return;
     }
-    const ch = T.changes(all, view), better = ch.filter((c) => c.verdict === 'better'), worse = ch.filter((c) => c.verdict === 'worse');
-    const options = CHECKS.filter((c) => c.view === view && T.readings(inSpan, c.id).length >= 2);
+    const ch = T.changes(all, view, { club }), better = ch.filter((c) => c.verdict === 'better'), worse = ch.filter((c) => c.verdict === 'worse');
+    const options = CHECKS.filter((c) => c.view === view && T.readings(inSpan, c.id).length >= 2).map((c) => checkFor(c.id, club));
     const latestTop = mine[0].priorities[0];
     metric = metric && options.some((c) => c.id === metric) ? metric : (worse[0]?.id || (options.some((c) => c.id === latestTop) ? latestTop : options[0]?.id));
     const changeRow = (c) => {
-      const k = checkById[c.id];
+      const k = checkFor(c.id, club);
       return `<li><button class="check" data-metric="${c.id}">${mark(c.verdict === 'better' ? 'good' : 'work')}<h3>${k.label} ${IN[k.position]}</h3><span class="v ${c.verdict === 'better' ? 't-good' : 't-work'}">${c.verdict === 'better' ? 'Better' : 'Worse'}</span><span class="d">${formatValue(k, c.before)} → ${formatValue(k, c.now)}. Target ${formatRange(k)}.${c.steadier !== null && Math.abs(c.steadier) > 0.25 ? ` ${c.steadier > 0 ? 'More consistent' : 'Less consistent'} too.` : ''}</span><span class="d">${c.nNow} recent swings against ${c.nBefore} before</span></button></li>`;
     };
-    const cons = T.consistency(inSpan, view).filter((c) => Number.isFinite(c.score));
+    const cons = T.consistency(inSpan, view, 4, club).filter((c) => Number.isFinite(c.score));
     const statOf = (c, v) => { const off = T.offTarget(c, v); return off === 0 ? 'good' : off <= c.margin ? 'work' : 'issue'; };
     const tempoDays = T.tempoByDay(inSpan), speedDays = T.byDay(inSpan.filter((s) => s.tempo?.handMph).map((s) => ({ date: s.date, value: s.tempo.handMph })));
     app.innerHTML = `${head}
@@ -923,15 +998,16 @@ const SCREENS = {
       ${speedDays.length ? `<h2>Hand speed</h2>${dayChart(speedDays, { fmt: (v) => `${Math.round(v)} mph`, label: 'Hand speed' })}<p class="mute small">From slo-mo clips only. Hands, not the clubhead.</p>` : ''}
       ${cons.length >= 4 ? `<h2>Most and least consistent</h2><p class="mute small">How much each reading moves from swing to swing, compared with how much room its target allows.</p>
         <table style="margin-top:8px"><tbody>${[...cons.slice(0, 2), ...cons.slice(-2).reverse()].map((c, i) => `<tr><td>${checkById[c.id].label}<small>${E.POSITION_NAMES[checkById[c.id].position]}</small></td><td class="${i < 2 ? 't-good' : 't-work'}">${i < 2 ? 'Steady' : 'Varies'}</td></tr>`).join('')}</tbody></table>` : ''}`;
-    $$('#tv button').forEach((b) => b.addEventListener('click', () => go('trends', { view: b.dataset.v, span }, { keep: false })));
-    $$('#span button').forEach((b) => b.addEventListener('click', () => go('trends', { view, metric, span: +b.dataset.v }, { keep: false })));
+    $$('#tv button').forEach((b) => b.addEventListener('click', () => go('trends', { view: b.dataset.v, span, club }, { keep: false })));
+    $$('#tc button').forEach((b) => b.addEventListener('click', () => go('trends', { view, span, club: b.dataset.v }, { keep: false })));
+    $$('#span button').forEach((b) => b.addEventListener('click', () => go('trends', { view, metric, span: +b.dataset.v, club }, { keep: false })));
     // Open a measurement's full chart in place, so the list keeps its scroll position.
     const open = (id, scroll = false) => {
       const row = $(`.trow[data-metric="${id}"]`); if (!row) return;
       const box = row.nextElementSibling, opening = row.getAttribute('aria-expanded') !== 'true';
       $$('.trow[aria-expanded="true"]').forEach((r) => { r.setAttribute('aria-expanded', 'false'); r.nextElementSibling.hidden = true; });
       if (!opening) return;
-      const c = checkById[id], dd = T.byDay(T.readings(inSpan, id));
+      const c = checkFor(id, club), dd = T.byDay(T.readings(inSpan, id));
       box.innerHTML = `${dayChart(dd, { band: c.range[1] === 180 ? [c.range[0], 180] : c.range, fmt: (v) => formatValue(c, v), label: c.label, status: (v) => statOf(c, v) })}
         <p class="mute small">Each dot is a day’s typical reading, with a bar for how much it varied. Shaded: the target, ${formatRange(c)}.</p>`;
       box.hidden = false; row.setAttribute('aria-expanded', 'true');
@@ -1038,7 +1114,7 @@ const SCREENS = {
 
 // ───────────── shared pieces of screens ─────────────
 /** Everything a swing's numbers depend on, re-worked out after a position is moved or a stick is marked. */
-const remeasure = (s, track) => E.measure(track, s.pos, { view: s.view, hand: s.hand, heightIn: s.heightIn, width: s.width, stick: s.stick || null, realFps: s.realFps, quality: s.problems, corrected: s.corrected, timing: s.timing });
+const remeasure = (s, track) => E.measure(track, s.pos, { view: s.view, hand: s.hand, heightIn: s.heightIn, width: s.width, stick: s.stick || null, club: s.club || 'iron', realFps: s.realFps, quality: s.problems, corrected: s.corrected, timing: s.timing });
 // Progress on a saved job: which swings in the video are finished. Kept apart from the job so the video isn't rewritten.
 const jobProgress = (id) => { try { return { done: [], ...JSON.parse(localStorage.getItem(`swinglab-job-${id}`) || '{}') }; } catch { return { done: [] }; } };
 const saveProgress = (id, prog) => { if (id) try { localStorage.setItem(`swinglab-job-${id}`, JSON.stringify(prog)); } catch { /* full */ } };
@@ -1050,7 +1126,7 @@ function makeSwing(r, { view, source, prefs, batch = null, videoId = null, clip 
   return {
     id: newId(), date, view, source, hand: prefs.hand, heightIn: prefs.heightIn, width: r.width, fps: r.fps, realFps: r.realFps,
     timing: r.timing, pos: r.pos, thumbs: r.thumbs, results: r.results, statuses: r.statuses, priorities: r.priorities, tempo: r.tempo, problems: r.problems, corrected: {},
-    detect: r.detect, batch, videoId, clip, stick: r.stick || null, model,
+    detect: r.detect, batch, videoId, clip, stick: r.stick || null, model, club: r.club || 'iron',
   };
 }
 /** Saves a swing. Returns false when only the numbers fitted. */
@@ -1084,7 +1160,7 @@ function groupedRows(list, max = Infinity) {
 function swingRows(list, chosen) {
   return `<ul class="rows">${list.map((s) => {
     const c = checkById[s.priorities[0]];
-    return `<li><button class="row" data-id="${s.id}" ${chosen ? `aria-pressed="${chosen.includes(s.id)}"` : `data-go="results" data-arg='${JSON.stringify({ id: s.id })}'`}><img alt="" src="${s.thumbs.top}"><span class="grow"><strong>${VIEW[s.view]}</strong><span>${when(s.date)}</span><span>${c ? `${c.label} ${IN[c.position]}` : 'Nothing stood out'}</span></span>${chosen ? '' : icon('chevron')}</button></li>`;
+    return `<li><button class="row" data-id="${s.id}" ${chosen ? `aria-pressed="${chosen.includes(s.id)}"` : `data-go="results" data-arg='${JSON.stringify({ id: s.id })}'`}><img alt="" src="${s.thumbs.top}"><span class="grow"><strong>${VIEW[s.view]}${s.club === 'driver' ? ' · Driver' : ''}</strong><span>${when(s.date)}</span><span>${c ? `${c.label} ${IN[c.position]}` : 'Nothing stood out'}</span></span>${chosen ? '' : icon('chevron')}</button></li>`;
   }).join('')}</ul>`;
 }
 
@@ -1128,7 +1204,7 @@ async function shareFile(file, done) {
 /** Train tracks, seen from above: the aim line, and feet, hips and shoulders against it. */
 function rails(s) {
   const get = (id) => s.results.find((r) => r.id === id);
-  const lines = [['d-shoulders', 'Shoulders'], ['d-hips', 'Hips'], ['d-feet', 'Feet']].map(([id, name]) => ({ name, r: get(id), c: checkById[id] })).filter((q) => q.r);
+  const lines = [['d-shoulders', 'Shoulders'], ['d-hips', 'Hips'], ['d-feet', 'Feet']].map(([id, name]) => ({ name, r: get(id), c: checkFor(id, s.club) })).filter((q) => q.r);
   if (!lines.length) return '';
   const flip = s.hand === 'left' ? -1 : 1, W = 300, rowH = 40, H = 30 + lines.length * rowH;
   // Drawn as columns, target at the top: the aim line on the right, body lines to its left.

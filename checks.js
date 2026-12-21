@@ -62,6 +62,7 @@ export const CHECKS = [
   // ───────────── Face-on ─────────────
   {
     id: 'f-spine', view: 'face', position: 'address', label: 'Spine tilt', unit: '°', range: [1, 14], margin: 5, cap: 0.95, weight: 0.7, family: 'setup-tilt', source: 'guide', joints: [...SH, ...HIP],
+    driver: { range: [5, 18] }, // more tilt away from the target with a driver: wider stance, ball forward
     value: (c) => c.leanFromVertical(c.hip('address'), c.chest('address'), -c.sign),
     about: 'How far your upper body leans away from the target at setup. A small lean helps you stay behind the ball.',
     good: 'A small lean away from the target. That sets you up to stay behind the ball.',
@@ -71,6 +72,7 @@ export const CHECKS = [
   },
   {
     id: 'f-stance', view: 'face', position: 'address', label: 'Stance width', unit: '×', range: [1, 1.95], margin: 0.35, cap: 0.95, weight: 0.5, family: 'stance', source: 'guide', joints: ['LAn', 'TAn', ...SH],
+    driver: { range: [1.15, 2.1] }, // tour drivers: feet about 2 in outside each shoulder
     value: (c) => Math.abs(c.pt('address', 'LAn')[0] - c.pt('address', 'TAn')[0]) / Math.abs(c.pt('address', 'LSh')[0] - c.pt('address', 'TSh')[0]),
     about: 'The gap between your ankles compared with your shoulders.',
     good: 'Wide enough to stay balanced and narrow enough to turn.',
@@ -177,6 +179,7 @@ export const CHECKS = [
   },
   {
     id: 'f-downhead', view: 'face', position: 'downswing', label: 'Head position', unit: 'in', range: [-4.5, 1], margin: 1.5, cap: 0.68, weight: 0.75, family: 'head-down', source: 'guide', joints: EAR,
+    driver: { range: [-6, 0.5] },
     value: (c) => c.along(c.head('address'), c.head('downswing')),
     about: 'Where your head is compared with setup. It should stay level with or behind where it started.',
     good: 'Your head is staying back while your hips move forward.',
@@ -195,6 +198,7 @@ export const CHECKS = [
   },
   {
     id: 'f-impacthead', view: 'face', position: 'impact', label: 'Head position', unit: 'in', range: [-5, 1], margin: 1.5, cap: 0.68, weight: 0.85, family: 'head-down', source: 'guide', joints: EAR,
+    driver: { range: [-7, 0.5] }, // the head stays further behind a teed-up ball
     value: (c) => c.along(c.head('address'), c.head('impact')),
     about: 'Where your head is at impact compared with setup.',
     good: 'Your head is level with or behind its starting spot, so you can hit against a steady upper body.',
@@ -204,6 +208,7 @@ export const CHECKS = [
   },
   {
     id: 'f-impacttilt', view: 'face', position: 'impact', label: 'Shoulder tilt', unit: '°', range: [18, 50], margin: 10, cap: 0.58, weight: 0.6, family: 'shoulder-tilt-impact', source: 'tour', estimate: true, joints: SH,
+    driver: { range: [22, 52] }, // more axis tilt at impact with a driver
     value: (c) => c.tilt3D(c.world('impact', 'TSh'), c.world('impact', 'LSh')),
     about: 'How much lower your trail shoulder is than your lead shoulder at impact.',
     good: 'Your trail shoulder is working down and under. The tour average is 39°.',
@@ -261,6 +266,7 @@ export const CHECKS = [
   // ───────────── Down the line ─────────────
   {
     id: 'd-bend', view: 'dtl', position: 'address', label: 'Forward bend', unit: '°', range: [24, 47], margin: 7, cap: 0.95, weight: 0.8, family: 'setup-bend', source: 'guide', joints: [...SH, ...HIP],
+    driver: { range: [22, 44] }, // standing a little taller, further from the ball
     value: (c) => bendDTL(c, 'address'),
     about: 'How far your upper body tips toward the ball from your hips.',
     good: 'Good forward bend from the hips, with room for your arms to swing.',
@@ -442,6 +448,18 @@ export const CHECKS = [
   },
 ];
 
+/**
+ * A check with the targets for the club used. Most targets are the same for irons and driver;
+ * where they differ, the check has a `driver` block that replaces them.
+ */
+const forDriver = new Map();
+export function checkFor(id, club = 'iron') {
+  const c = checkById[id];
+  if (!c || club !== 'driver' || !c.driver) return c;
+  if (!forDriver.has(id)) forDriver.set(id, { ...c, ...c.driver });
+  return forDriver.get(id);
+}
+export const CLUBS = { iron: 'Iron', driver: 'Driver' };
 export const checkById = Object.fromEntries(CHECKS.map((c) => [c.id, c]));
 
 /** "2 in", "36°", "1.4×". Rounded to what one camera can honestly claim. */

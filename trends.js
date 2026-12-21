@@ -3,7 +3,7 @@
 // Only readings with medium or high confidence count. Better and worse are judged against
 // each check's target range, not just whether a number went up or down.
 
-import { CHECKS, checkById } from './checks.js';
+import { CHECKS, checkById, checkFor } from './checks.js';
 import { median } from './engine.js';
 
 const DAY = 864e5;
@@ -46,13 +46,14 @@ export function spread(vs) {
  * { id, before, now, change, verdict: 'better' | 'worse' | 'steady', steadier, nBefore, nNow }
  * `change` is in the check's units: positive means closer to the target.
  */
-export function changes(swings, view, { recent = 7, earlier = 30, min = 3 } = {}) {
+export function changes(swings, view, { recent = 7, earlier = 30, min = 3, club = 'iron' } = {}) {
   const mine = swings.filter((s) => s.view === view);
   if (!mine.length) return [];
   const last = Math.max(...mine.map((s) => s.date)), cut = dayKey(last) - (recent - 1) * DAY, start = cut - earlier * DAY;
   const out = [];
-  for (const c of CHECKS) {
-    if (c.view !== view) continue;
+  for (const c0 of CHECKS) {
+    if (c0.view !== view) continue;
+    const c = checkFor(c0.id, club);
     const pts = readings(mine, c.id), now = pts.filter((p) => p.date >= cut), before = pts.filter((p) => p.date < cut && p.date >= start);
     if (now.length < min || before.length < min) continue;
     const mNow = median(now.map((p) => p.value)), mBefore = median(before.map((p) => p.value));
@@ -69,8 +70,9 @@ export function changes(swings, view, { recent = 7, earlier = 30, min = 3 } = {}
 }
 
 /** How consistent each check is across a set of swings: the middle-half spread compared with the check's margin. */
-export function consistency(swings, view, min = 4) {
-  return CHECKS.filter((c) => c.view === view).map((c) => {
+export function consistency(swings, view, min = 4, club = 'iron') {
+  return CHECKS.filter((c) => c.view === view).map((c0) => {
+    const c = checkFor(c0.id, club);
     const vs = readings(swings.filter((s) => s.view === view), c.id).map((p) => p.value);
     return vs.length >= min ? { id: c.id, spread: spread(vs), score: spread(vs) / c.margin, n: vs.length } : null;
   }).filter(Boolean).sort((a, b) => a.score - b.score);
@@ -97,3 +99,6 @@ export function tempoByDay(swings) {
 }
 
 export const checkName = (id) => checkById[id]?.label || id;
+
+/** One club's swings. Swings from before the club was recorded count as iron. */
+export const ofClub = (swings, club) => swings.filter((s) => (s.club || 'iron') === club);

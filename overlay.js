@@ -43,9 +43,19 @@ export function drawOverlay(ctx, o) {
       line([b0, e1], COLOR.sky, 1.1, [5, 4], 0.85); line([b0, e2], COLOR.sky, 1.1, [5, 4], 0.85);
     }
     if (g.club) {
-      const [h, t] = [g.club.from, g.club.to];
-      under([h, t], 2.4); line([h, t], gold, 2.4, [6, 4]);
-      dot(t, gold, 2.8);
+      // Grip: solid and thick at your hands. Shaft: dashed. Clubhead: a solid head at the far end.
+      const [h, t] = [g.club.from, g.club.to], L = Math.hypot(t[0] - h[0], t[1] - h[1]) || 1e-6, d = [(t[0] - h[0]) / L, (t[1] - h[1]) / L];
+      const gripEnd = [h[0] + d[0] * Math.min(L * 0.3, 11 * g.perIn), h[1] + d[1] * Math.min(L * 0.3, 11 * g.perIn)];
+      under([h, t], 2.4); line([gripEnd, t], gold, 2, [6, 4]);
+      if (g.club.full) { under([h, gripEnd], 5); line([h, gripEnd], gold, 5); }
+      // The head: a short blade across the end of the shaft, wider and rounder for a driver.
+      const n = [-d[1], d[0]], w = (g.kind === 'driver' ? 4.5 : 3) * g.perIn, back = (g.kind === 'driver' ? 1.6 : 0.6) * g.perIn;
+      const toe = [t[0] + n[0] * w, t[1] + n[1] * w], heel = [t[0] - n[0] * w * 0.25, t[1] - n[1] * w * 0.25];
+      ctx.save(); ctx.fillStyle = gold; ctx.strokeStyle = '#06110f'; ctx.lineWidth = u * 1.2;
+      ctx.beginPath(); ctx.moveTo(...heel); ctx.lineTo(...toe); ctx.lineTo(toe[0] + d[0] * back, toe[1] + d[1] * back); ctx.lineTo(heel[0] + d[0] * back, heel[1] + d[1] * back); ctx.closePath();
+      if (g.kind === 'driver') { ctx.beginPath(); ctx.ellipse((heel[0] + toe[0]) / 2 + d[0] * back / 2, (heel[1] + toe[1]) / 2 + d[1] * back / 2, w * 0.7, back + w * 0.15, Math.atan2(n[1], n[0]), 0, 7); }
+      ctx.fill(); ctx.stroke(); ctx.restore();
+      if (!g.club.full) dot(t, gold, 2.2); // short stubs: the club points at or away from the camera
     }
     ctx.save(); ctx.globalAlpha = 0.9; dot(g.ball, '#ffffff', 2.4); ctx.restore();
   }
