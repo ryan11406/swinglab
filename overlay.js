@@ -34,6 +34,21 @@ export function drawOverlay(ctx, o) {
   const plumb = (x, color, alpha = 0.9) => line([[x, 0.02], [x, 0.98]], color, 1.1, [4, 4], alpha);
   const A = o.address || frame;
 
+  if (o.guide) {
+    // Club guide: where a textbook club would be, drawn from your hands. Behind everything else.
+    const g = o.guide, gold = COLOR.work;
+    if (g.zone) {
+      const [b0, e1, e2] = g.zone;
+      ctx.save(); ctx.globalAlpha = 0.16; ctx.fillStyle = COLOR.sky; ctx.beginPath(); ctx.moveTo(...b0); ctx.lineTo(...e1); ctx.lineTo(...e2); ctx.closePath(); ctx.fill(); ctx.restore();
+      line([b0, e1], COLOR.sky, 1.1, [5, 4], 0.85); line([b0, e2], COLOR.sky, 1.1, [5, 4], 0.85);
+    }
+    if (g.club) {
+      const [h, t] = [g.club.from, g.club.to];
+      under([h, t], 2.4); line([h, t], gold, 2.4, [6, 4]);
+      dot(t, gold, 2.8);
+    }
+    ctx.save(); ctx.globalAlpha = 0.9; dot(g.ball, '#ffffff', 2.4); ctx.restore();
+  }
   if (o.lines) {
     // Where you started (dashed) against where you are now.
     if (view === 'face') { plumb(hip(A)[0], COLOR.chalk, 0.55); line(extend(hip(), chest(), 0.1, 0.6), COLOR.chalk, 1.3, [], 0.85); }

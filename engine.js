@@ -636,3 +636,65 @@ export class SwingWatcher {
     return this.state;
   }
 }
+
+// ───────────── club guide ─────────────
+
+/**
+ * Where a textbook club would be at each position, built from your own hands. SwingLab can't see the club,
+ * so this is a guide to compare against, not a measurement. It assumes a mid iron (37 in), the club length
+ * most teaching positions are described with. Down the line it also returns the plane zone: the wedge between
+ * the shaft line at setup and the line from the ball through the trail shoulder.
+ *
+ * Returns { ball, zone: [ball, shaftEnd, shoulderEnd] | null, position, club: { from, to } | null, head, note } in picture units.
+ */
+export const GUIDE_CLUB_IN = 37;
+export function clubGuide({ track, pos, view, hand = 'right', heightIn = 70, index }) {
+  const c = makeContext(track, pos, { view, hand, heightIn }), s = c.sign, Lp = GUIDE_CLUB_IN / c.inch;
+  const A = c.hands('address'), at = track[pos.address].p;
+  const ground = median(['LHe', 'LTo', 'THe', 'TTo'].map((j) => at[c.R[j]][1]));
+  // Shaft angle at setup: steep enough that the clubhead reaches the ground from where your hands are.
+  const drop = clamp((ground - A[1]) * c.inch / GUIDE_CLUB_IN, 0.35, 0.95), down = Math.asin(drop);
+  const ball = view === 'dtl' ? [A[0] + s * Lp * Math.cos(down), ground] : [A[0] - s * Lp * 0.06, ground];
+  const unit = (v) => { const n = Math.hypot(v[0], v[1]) || 1; return [v[0] / n, v[1] / n]; };
+  const along = (from, dir, len) => [from[0] + dir[0] * len, from[1] + dir[1] * len];
+  let zone = null;
+  if (view === 'dtl') {
+    const sh = c.pt('address', 'TSh');
+    zone = [ball, along(ball, unit([A[0] - ball[0], A[1] - ball[1]]), Lp * 2.1), along(ball, unit([sh[0] - ball[0], sh[1] - ball[1]]), Lp * 2.4)];
+  }
+  // Which position is on screen: only exact positions get a club, give or take a frame.
+  const position = POSITIONS.find((p) => Math.abs(pos[p] - index) <= 1) || null;
+  if (!position || position === 'finish') return { ball, zone, position, club: null, note: position ? null : 'Step to a position to see the club guide.' };
+  const H = c.hands(index), sh = c.pt(index, 'LSh');
+  const lead = unit([H[0] - sh[0], H[1] - sh[1]]);
+  // Perpendicular to the lead arm, on the upward side: a full wrist hinge with the lead arm level.
+  const hinge = (() => { const a = [-lead[1], lead[0]], b = [lead[1], -lead[0]]; return a[1] < b[1] ? a : b; })();
+  const deg2 = (d) => (d * Math.PI) / 180;
+  const toGround = (dir) => Math.max(0.2 * Lp, (ground - H[1]) / Math.max(0.2, dir[1]));
+  let dir, len, note;
+  if (view === 'face') {
+    ({
+      address: () => { dir = [-s * Math.sin(deg2(5)), Math.cos(deg2(5))]; len = toGround(dir); note = 'Shaft hanging nearly straight down, hands just ahead of the ball'; },
+      takeaway: () => { dir = [-s, 0]; len = Lp; note = 'Shaft parallel to the ground, pointing away from the target'; },
+      backswing: () => { dir = hinge; len = Lp * 0.85; note = 'Wrists hinged: the shaft about square to your lead arm, pointing up'; },
+      top: () => { dir = [s * Math.cos(deg2(20)), -Math.sin(deg2(20))]; len = Lp * 0.9; note = 'Shaft a little short of parallel, pointing toward the target'; },
+      transition: () => { dir = [s * Math.cos(deg2(20)), -Math.sin(deg2(20))]; len = Lp * 0.9; note = 'Still set: the club hasn’t moved yet as your lower body starts down'; },
+      downswing: () => { dir = hinge; len = Lp * 0.85; note = 'Angle held: the shaft about square to your lead arm, pointing up'; },
+      impact: () => { dir = [-s * Math.sin(deg2(10)), Math.cos(deg2(10))]; len = toGround(dir); note = 'Shaft leaning toward the target, hands ahead of the ball'; },
+      follow: () => { dir = [s, 0]; len = Lp; note = 'Shaft parallel to the ground, pointing at the target'; },
+    })[position]();
+  } else {
+    const plane = unit([A[0] - ball[0], A[1] - ball[1]]); // up the setup shaft line, away from the ball
+    ({
+      address: () => { dir = unit([ball[0] - A[0], ball[1] - A[1]]); len = Lp; note = 'Shaft from your hands down to the ball'; },
+      takeaway: () => { dir = unit([s * 0.35, -1]); len = Lp * 0.14; note = 'Shaft parallel to the target line: it points at the camera, so the clubhead sits just outside your hands'; },
+      backswing: () => { dir = unit([H[0] - ball[0], H[1] - ball[1]]); len = Lp * 0.85; note = 'Shaft pointing back down at the ball line'; },
+      top: () => { dir = unit([s * 0.2, -1]); len = Lp * 0.12; note = 'Shaft parallel to the target line, pointing at the target, away from the camera'; },
+      transition: () => { dir = unit([s * 0.2, -1]); len = Lp * 0.12; note = 'Hands dropping inside the zone before the body unwinds'; },
+      downswing: () => { dir = plane; len = Lp * 0.85; note = 'Shaft parallel to your setup shaft line, on or just under it'; },
+      impact: () => { dir = unit([ball[0] - H[0], ball[1] - H[1]]); len = Math.hypot(ball[0] - H[0], ball[1] - H[1]); note = 'Shaft back on its setup line, through the ball'; },
+      follow: () => { dir = unit([-s * 0.2, -1]); len = Lp * 0.12; note = 'Shaft parallel to the target line again, now pointing back at the camera'; },
+    })[position]();
+  }
+  return { ball, zone, position, club: { from: H, to: along(H, dir, len) }, note };
+}

@@ -8,7 +8,7 @@ import * as S from './store.js';
 import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 
-const VERSION = '1.3.1';
+const VERSION = '1.4';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -630,10 +630,11 @@ const SCREENS = {
       <div class="play"><span class="frame"></span><button id="prev" aria-label="Back one frame">${icon('prev')}</button><button class="go" aria-label="Play in slow motion">${icon('play')}</button><button id="next" aria-label="Forward one frame">${icon('next')}</button><button class="speed" aria-label="Playback speed"></button></div>
       <div id="fix"></div>
       <div style="margin-top:14px">${strip(s)}</div>
-      <div class="toggles">${[['skeleton', 'Skeleton'], ['angles', 'Angles'], ['lines', 'Lines']].map(([k, t]) => `<button data-layer="${k}">${t}</button>`).join('')}</div>
+      <div class="toggles">${[['skeleton', 'Skeleton'], ['angles', 'Angles'], ['lines', 'Lines'], ['club', 'Club']].map(([k, t]) => `<button data-layer="${k}">${t}</button>`).join('')}</div>
+      <p class="mute small" id="guide" role="status" style="margin-top:8px"></p>
       <div id="checks"></div>`;
     const canvas = $('.stage canvas'), box = $('.stage .box'), rail = $('.scrub'), prefs = S.settings.read();
-    const layers = { skeleton: true, angles: false, lines: true, ...prefs.layers };
+    const layers = { skeleton: true, angles: false, lines: true, club: true, ...prefs.layers };
     let pos = position || 'address', focus = check || null, i = s.pos[pos], clip = null, playing = false, raf, speed = prefs.speed || 4;
     const ratio = Math.min(3, devicePixelRatio || 1);
     const size = () => { const r = box.getBoundingClientRect(); canvas.width = r.width * ratio; canvas.height = r.height * ratio; paint(); };
@@ -642,7 +643,9 @@ const SCREENS = {
       const r = focus && s.results.find((m) => m.id === focus), atIt = r && i === s.pos[checkById[focus].position];
       x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, canvas.width, canvas.height); x.scale(canvas.height, canvas.height);
       const path = r && ['hand-path', 'plane'].includes(checkById[focus].draw);
-      drawOverlay(x, { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: 1 / (canvas.height / ratio), ...layers, focus: atIt || path ? checkById[focus] : null, status: r?.level === 'low' ? 'unsure' : r?.status });
+      const guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i }) : null;
+      drawOverlay(x, { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: 1 / (canvas.height / ratio), ...layers, guide, focus: atIt || path ? checkById[focus] : null, status: r?.level === 'low' ? 'unsure' : r?.status });
+      $('#guide').textContent = guide ? `Club guide${guide.position ? `, ${E.POSITION_NAMES[guide.position].toLowerCase()}` : ''}: ${guide.note || 'not shown at the finish.'}${s.view === 'dtl' ? ' Shaded: the plane zone, between your setup shaft line and the line from the ball through your trail shoulder.' : ''} A textbook mid-iron drawn from your hands. SwingLab can’t see your club.` : '';
       const key = E.POSITIONS.find((p) => s.pos[p] === i);
       $('.stage .now').textContent = key ? E.POSITION_NAMES[key] : '';
       $('.frame').textContent = `${i + 1} of ${track.length}`;

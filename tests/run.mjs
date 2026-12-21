@@ -254,3 +254,30 @@ test('every drill has a picture, for both hands', async () => {
     }
   }
 });
+
+test('club guide: plane zone and textbook club', () => {
+  for (const view of ['face', 'dtl']) for (const hand of ['right', 'left']) {
+    const { r } = run({ view, hand });
+    const s = hand === 'left' ? -1 : 1;
+    for (const p of E.POSITIONS) {
+      const g = E.clubGuide({ track: r.track, pos: r.pos, view, hand, heightIn: 70, index: r.pos[p] });
+      assert.equal(g.position, p);
+      if (p === 'finish') { assert.equal(g.club, null); continue; }
+      assert.ok(g.club.to.every(Number.isFinite), `${view} ${hand} ${p}`);
+    }
+    const g0 = E.clubGuide({ track: r.track, pos: r.pos, view, hand, heightIn: 70, index: r.pos.address });
+    const H = r.track[r.pos.address];
+    if (view === 'dtl') {
+      assert.ok(s * (g0.ball[0] - g0.club.from[0]) > 0, 'ball is out in front of the hands');
+      assert.ok(g0.zone && g0.zone.every((q) => q.every(Number.isFinite)));
+      // The top edge of the zone (through the trail shoulder) is steeper than the shaft line.
+      const ang = (q) => Math.atan2(g0.ball[1] - q[1], s * (g0.ball[0] - q[0]));
+      assert.ok(ang(g0.zone[2]) > ang(g0.zone[1]));
+    } else assert.equal(g0.zone, null);
+    // At the takeaway face-on, the club points away from the target.
+    const gt = E.clubGuide({ track: r.track, pos: r.pos, view, hand, heightIn: 70, index: r.pos.takeaway });
+    if (view === 'face') assert.ok(s * (gt.club.to[0] - gt.club.from[0]) < 0);
+  }
+  const { r } = run({ view: 'face' });
+  assert.equal(E.clubGuide({ track: r.track, pos: r.pos, view: 'face', heightIn: 70, index: r.pos.address + 5 }).club, null, 'between positions: no club');
+});
