@@ -10,7 +10,7 @@ import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
 
-const VERSION = '1.18';
+const VERSION = '1.19';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -817,7 +817,12 @@ const SCREENS = {
       const rs = s.results.filter((r) => r.position === p);
       const mine = S.settings.read().focus;
       if (!focus || checkById[focus]?.position !== p) focus = (mine && rs.find((r) => r.id === mine)) ? mine : (rs.find((r) => r.status !== 'good' && r.level !== 'low') || rs[0])?.id || null;
-      $('#checks').innerHTML = rs.length ? `<ul class="rows">${rs.map((r) => { const c = checkFor(r.id, s.club), low = r.level === 'low'; return `<li><button class="check" data-check="${r.id}">${mark(low ? 'unsure' : r.status)}<h3>${c.label}</h3><span class="v t-${low ? 'unsure' : r.status}">${formatValue(c, r.value)}</span><span class="d">${low ? 'Too uncertain to judge.' : r.status === 'good' ? c.good : verdict(c, r)}</span><span class="d">${confidence(r.level)}. Target ${formatRange(c)}</span></button></li>`; }).join('')}</ul>` : '<p class="mute">The joints needed here weren’t clear enough to measure.</p>';
+      // On the timeline, tapping a check shows it on the video; "Details" opens its explanation and drills.
+      $('#checks').innerHTML = rs.length ? `<p class="mute small" style="margin-top:14px">Tap a check to show it on the video.</p><ul class="rows">${rs.map((r) => { const c = checkFor(r.id, s.club), low = r.level === 'low'; return `<li class="${r.id === focus ? 'picked' : ''}"><button class="check" data-pick="${r.id}">${mark(low ? 'unsure' : r.status)}<h3>${c.label}</h3><span class="v t-${low ? 'unsure' : r.status}">${formatValue(c, r.value)}</span><span class="d">${low ? 'Too uncertain to judge.' : r.status === 'good' ? c.good : verdict(c, r)}</span><span class="d">${confidence(r.level)}. Target ${formatRange(c)}</span></button><button class="text more" data-check="${r.id}">Details</button></li>`; }).join('')}</ul>` : '<p class="mute">The joints needed here weren’t clear enough to measure.</p>';
+      $$('#checks [data-pick]').forEach((b) => b.addEventListener('click', () => {
+        focus = b.dataset.pick; $$('#checks li').forEach((li) => li.classList.toggle('picked', li.contains(b))); paint();
+        if (!['hand-path', 'plane', 'pocket'].includes(checkById[focus].draw) && i !== s.pos[checkById[focus].position]) frame(s.pos[checkById[focus].position]);
+      }));
       ticks(); if (move) frame(s.pos[p]); else { paint(); offer(); }
     }
     function stop() { if (!playing) return; playing = false; cancelAnimationFrame(raf); clip?.video.pause(); $('.go').innerHTML = icon('play'); $('.go').setAttribute('aria-label', 'Play in slow motion'); }
@@ -825,7 +830,7 @@ const SCREENS = {
       if (!clip) return toast('The video is still opening');
       const a = s.pos.address, z = s.pos.finish;
       if (i < a - 2 || i >= z) { i = a; await M.seek(clip.video, track[a].t); }
-      playing = true; focus = null; $('#fix').innerHTML = ''; $('.go').innerHTML = icon('pause'); $('.go').setAttribute('aria-label', 'Pause');
+      playing = true; if (!(focus && ['hand-path', 'plane', 'pocket'].includes(checkById[focus]?.draw))) focus = null; $('#fix').innerHTML = ''; $('.go').innerHTML = icon('pause'); $('.go').setAttribute('aria-label', 'Pause');
       clip.video.playbackRate = E.clamp(s.timing.slow / speed, 0.07, 8);
       try { await clip.video.play(); } catch { return stop(); }
       const tick = () => { if (!playing) return; i = nearest(clip.video.currentTime); paint(); if (clip.video.currentTime >= track[z].t || clip.video.ended) { stop(); frame(z); return; } raf = requestAnimationFrame(tick); };
