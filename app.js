@@ -9,7 +9,7 @@ import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 
-const VERSION = '1.6';
+const VERSION = '1.7';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -660,13 +660,14 @@ const SCREENS = {
       <div id="fix"></div>
       <div style="margin-top:14px">${strip(s)}</div>
       <div class="toggles">${[['skeleton', 'Skeleton'], ['angles', 'Angles'], ['lines', 'Lines'], ['club', 'Club']].map(([k, t]) => `<button data-layer="${k}">${t}</button>`).join('')}</div>
-      <p class="mute small" id="guide" role="status" style="margin-top:8px"></p>
+      <details class="keybox" ${S.settings.read().keyOpen === false ? '' : 'open'}><summary>What the lines mean</summary><p class="mute small" id="guide" role="status"></p></details>
       <div id="checks"></div>`;
     const canvas = $('.stage canvas'), box = $('.stage .box'), rail = $('.scrub'), prefs = S.settings.read();
     const layers = { skeleton: true, angles: false, lines: true, club: true, ...prefs.layers };
     let pos = position || 'address', focus = check || null, i = s.pos[pos], clip = null, playing = false, raf, speed = prefs.speed || 4;
     const ratio = Math.min(3, devicePixelRatio || 1);
     const size = () => { const r = box.getBoundingClientRect(); canvas.width = r.width * ratio; canvas.height = r.height * ratio; paint(); };
+    $('.keybox').addEventListener('toggle', (e) => S.settings.write({ keyOpen: e.target.open }));
     const x = canvas.getContext('2d');
     function paint() {
       const r = focus && s.results.find((m) => m.id === focus), atIt = r && i === s.pos[checkById[focus].position];
@@ -674,12 +675,14 @@ const SCREENS = {
       const path = r && ['hand-path', 'plane'].includes(checkById[focus].draw);
       const guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club }) : null;
       drawOverlay(x, { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: 1 / (canvas.height / ratio), ...layers, guide, focus: atIt || path ? checkById[focus] : null, status: r?.level === 'low' ? 'unsure' : r?.status });
-      const keys = [];
-      if (guide) keys.push(`<b style="color:#c49bff">Purple club</b>: a textbook ${s.club === 'driver' ? 'driver' : 'mid iron'}, grip at your hands and clubhead at the far end${guide.position ? `. ${E.POSITION_NAMES[guide.position]}: ${guide.note || 'not shown at the finish'}` : `. ${guide.note}`}. SwingLab can’t see your real club.`);
-      if (guide?.zone) keys.push('<b style="color:#8cc8ff">Blue wedge</b>: the plane zone, between your setup shaft line and the line from the ball through your trail shoulder. White dot: the estimated ball.');
-      if (path || (layers.lines && s.view !== 'face')) keys.push('<b style="color:#5fe3d2">Teal dashed curve</b>: your hands’ path going back. <b>Solid line</b>: your hands coming down (in the check’s color when a path check is selected). Down outside the dashed path is over the top; under it is from the inside.');
-      if (layers.lines) keys.push(`<b style="color:#ff8fc7">Pink line</b>: where your hips were at address. <b>White line</b>: your spine${s.view === 'face' ? '' : ', dashed at address and solid now'}.`);
-      if (r && (atIt || path)) keys.push('<b class="t-good">Green</b>, <b class="t-work">amber</b>, <b class="t-issue">red</b> or <b class="t-unsure">grey</b>: the check you’ve selected and its result. No other line uses these colors.');
+      // The key lists only what's drawn on this frame.
+      const keys = [], back = i > s.pos.address + 1, down = i > s.pos.top;
+      if (guide?.club) keys.push(`<b style="color:#c49bff">Purple club</b>: a textbook ${s.club === 'driver' ? 'driver' : 'mid iron'}, grip at your hands and clubhead at the far end.${guide.note ? ` ${E.POSITION_NAMES[guide.position]}: ${guide.note}.` : ''} SwingLab can’t see your real club.`);
+      if (guide?.zone) keys.push(`<b style="color:#8cc8ff">Blue wedge</b>: the plane zone, between your setup shaft line and the line from the ball through your trail shoulder.${guide.ball ? ' White dot: the estimated ball.' : ''}`);
+      const pathOn = path || (layers.lines && s.view !== 'face');
+      if (pathOn && back) keys.push(`<b style="color:#5fe3d2">Teal dashed curve</b>: your hands’ path going back.${down ? ` <b${path ? ` class="t-${r.level === 'low' ? 'unsure' : r.status}"` : ' style="color:#5fe3d2"'}>Solid line</b>: your hands coming down. Down outside the dashed path is over the top; under it is from the inside.` : ''}`);
+      if (layers.lines) keys.push(`<b style="color:#ff8fc7">Pink line</b>: where your hips were at address. <b>White line</b>: your spine${s.view !== 'face' && i !== s.pos.address ? ', dashed at address and solid now' : ''}.`);
+      if (r && (atIt || path)) { const st = r.level === 'low' ? 'unsure' : r.status, name = { good: 'Green', work: 'Amber', issue: 'Red', unsure: 'Grey' }[st]; keys.push(`<b class="t-${st}">${name}</b>: ${checkById[focus].label}, the check you’ve selected (${STATUS[st].toLowerCase()}).`); }
       $('#guide').innerHTML = keys.map((k) => `<span style="display:block;margin-top:4px">${k}</span>`).join('');
       const key = E.POSITIONS.find((p) => s.pos[p] === i);
       $('.stage .now').textContent = key ? E.POSITION_NAMES[key] : '';

@@ -152,3 +152,11 @@ select, input[type="number"] { font: inherit; font-weight: 600; color: var(--cha
 .spark { width: 92px; height: 30px; display: block; } .spark .band { fill: var(--good); opacity: 0.16; }
 .tchart { padding: 4px 0 14px; border-bottom: 1px solid var(--line); }
 .card { background: var(--rise); border-radius: 16px; padding: 16px; margin-top: 12px; } .card h3 { margin: 0 0 4px; } .card .stack { margin-top: 10px; }
+
+/* Collapsible key under the timeline video. */
+.keybox { margin-top: 8px; }
+.keybox summary { cursor: pointer; list-style: none; font-weight: 600; font-size: 15px; color: var(--mute, #9db5ab); padding: 6px 0; }
+.keybox summary::-webkit-details-marker { display: none; }
+.keybox summary::before { content: '▸'; display: inline-block; width: 1.1em; transition: transform .15s; }
+.keybox[open] summary::before { transform: rotate(90deg); }
+.keybox #guide { margin-top: 0; }
