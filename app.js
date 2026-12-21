@@ -10,7 +10,7 @@ import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
 
-const VERSION = '1.21';
+const VERSION = '1.22';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -725,9 +725,11 @@ const SCREENS = {
     const canvas = $('.stage canvas'), box = $('.stage .box'), rail = $('.scrub'), prefs = S.settings.read();
     // Off by default: the selected check draws what it needs. The chips add more.
     const layers = { skeleton: false, angles: false, lines: false, club: false, ...prefs.layers2 };
-    // Which checks are drawn: the misses at the position you're on, plus any you've tapped on or off (those stick).
-    const manual = new Map(check ? [[check, true]] : []);
+    // Which checks are drawn: the misses at the position you're on, adjusted by your taps there. Moving to another
+    // position starts fresh, except for checks you've chosen to Keep, which stay on for the whole video.
+    const manual = new Map(check ? [[check, true]] : []), kept = new Set();
     const isPicked = (id) => {
+      if (kept.has(id)) return true;
       if (manual.has(id)) return manual.get(id);
       const r = s.results.find((m) => m.id === id);
       return !!r && r.position === pos && ((r.status !== 'good' && r.level !== 'low') || S.settings.read().focus === id);
@@ -768,8 +770,11 @@ const SCREENS = {
     $('.keybox').addEventListener('toggle', (e) => S.settings.write({ keyOpen: e.target.open }));
     $('#chips').addEventListener('click', (e) => {
       const b = e.target.closest('[data-off]'); if (!b) return;
-      const ids = b.dataset.off === '*' ? s.results.filter((r) => isPicked(r.id)).map((r) => r.id) : [b.dataset.off];
-      for (const id of ids) { manual.set(id, false); $(`#checks [data-pick="${id}"]`)?.closest('li').classList.remove('picked'); }
+      const ids = b.dataset.off === '*' ? [...kept] : [b.dataset.off];
+      for (const id of ids) {
+        kept.delete(id); manual.set(id, false);
+        const li = $(`#checks [data-pick="${id}"]`)?.closest('li'); if (li) { li.classList.remove('picked'); const k = $('[data-keep]', li); k.setAttribute('aria-pressed', false); k.textContent = 'Keep for the whole video'; }
+      }
       paint();
     });
     const x = canvas.getContext('2d');
@@ -778,7 +783,7 @@ const SCREENS = {
       // Path checks (and Hands drop) stay drawn on every frame, not just their own position.
       const PATHS = ['hand-path', 'plane'], stOf = (r) => (r.level === 'low' ? 'unsure' : r.status);
       const shown = s.results.filter((r) => isPicked(r.id)).map((r) => ({ r, c: checkById[r.id] }))
-        .filter(({ c }) => c && (i === s.pos[c.position] || PATHS.includes(c.draw) || (c.draw === 'pocket' && i > s.pos.top)));
+        .filter(({ c }) => c && (i === s.pos[c.position] || kept.has(c.id) || PATHS.includes(c.draw) || (c.draw === 'pocket' && i > s.pos.top))); // kept checks draw on every frame
       const pathPick = shown.find(({ c }) => PATHS.includes(c.draw)), path = !!pathPick, on = (id) => shown.some(({ c }) => c.id === id);
       const guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club }) : null;
       // The textbook club is held by the model's hands, not yours: it shows the whole ideal position.
@@ -792,8 +797,8 @@ const SCREENS = {
       drawOverlay(x, { ...base, ...layers, guide, pathShown: path, model: (layers.club || path) && model ? { back: model.back, down: model.down, t: model.timeOf(i), now: model.at(model.timeOf(i)) } : null });
       for (const { r, c } of shown) drawOverlay(x, { ...base, focus: c, status: stOf(r) }); // each selected check in its result color
       // Every check that's on, from any position, as a chip you can turn off from here.
-      const all = s.results.filter((r) => isPicked(r.id) && checkById[r.id]);
-      const html = all.length ? `<span class="mute small">Showing</span>${all.map((r) => `<button class="chip t-${stOf(r)}" data-off="${r.id}" aria-label="Hide ${checkById[r.id].label}"><span>${checkById[r.id].label}${r.position !== pos ? ` · ${E.POSITION_NAMES[r.position]}` : ''}</span>${icon('close')}</button>`).join('')}${all.length > 1 ? '<button class="chip clear" data-off="*">Clear all</button>' : ''}` : '';
+      const all = s.results.filter((r) => kept.has(r.id) && checkById[r.id]);
+      const html = all.length ? `<span class="mute small">Kept</span>${all.map((r) => `<button class="chip t-${stOf(r)}" data-off="${r.id}" aria-label="Hide ${checkById[r.id].label}"><span>${checkById[r.id].label}${r.position !== pos ? ` · ${E.POSITION_NAMES[r.position]}` : ''}</span>${icon('close')}</button>`).join('')}${all.length > 1 ? '<button class="chip clear" data-off="*">Clear all</button>' : ''}` : '';
       const box3 = $('#chips'); if (box3.dataset.html !== html) { box3.dataset.html = html; box3.innerHTML = html; }
       // The key lists only what's drawn on this frame.
       const keys = [], back = i > s.pos.address + 1, down = i > s.pos.top;
@@ -833,15 +838,24 @@ const SCREENS = {
     function refreshStrip() { const old = $('.strip'), n = old.scrollLeft; old.outerHTML = strip(s, pos); $('.strip').scrollLeft = n; wireStrip(); }
     function wireStrip() { $$('.strip button').forEach((b) => { current(b, b.dataset.pos === pos); b.addEventListener('click', () => choose(b.dataset.pos)); }); }
     function choose(p, move = true) {
+      if (p !== pos) manual.clear();
       pos = p; stop();
       $$('.strip button').forEach((b) => current(b, b.dataset.pos === p));
       const b = $(`.strip [data-pos="${p}"]`), st = $('.strip'); st.scrollTo({ left: b.offsetLeft - st.clientWidth / 2 + b.clientWidth / 2, behavior: 'smooth' });
       const rs = s.results.filter((r) => r.position === p);
 
       // On the timeline, tapping a check shows it on the video; "Details" opens its explanation and drills.
-      $('#checks').innerHTML = rs.length ? `<p class="mute small" style="margin-top:14px">Misses are shown on the video. Tap any check to show or hide it.</p><ul class="rows">${rs.map((r) => { const c = checkFor(r.id, s.club), low = r.level === 'low'; return `<li class="${isPicked(r.id) ? 'picked' : ''}"><button class="check" data-pick="${r.id}">${mark(low ? 'unsure' : r.status)}<h3>${c.label}</h3><span class="v t-${low ? 'unsure' : r.status}">${formatValue(c, r.value)}</span><span class="d">${low ? 'Too uncertain to judge.' : r.status === 'good' ? c.good : verdict(c, r)}</span><span class="d">${confidence(r.level)}. Target ${formatRange(c)}</span></button><button class="text more" data-check="${r.id}">Details</button></li>`; }).join('')}</ul>` : '<p class="mute">The joints needed here weren’t clear enough to measure.</p>';
+      $('#checks').innerHTML = rs.length ? `<p class="mute small" style="margin-top:14px">Misses are shown on the video. Tap any check to show or hide it here; tap Keep to leave it on as you move through the swing.</p><ul class="rows">${rs.map((r) => { const c = checkFor(r.id, s.club), low = r.level === 'low'; return `<li class="${isPicked(r.id) ? 'picked' : ''}"><button class="check" data-pick="${r.id}">${mark(low ? 'unsure' : r.status)}<h3>${c.label}</h3><span class="v t-${low ? 'unsure' : r.status}">${formatValue(c, r.value)}</span><span class="d">${low ? 'Too uncertain to judge.' : r.status === 'good' ? c.good : verdict(c, r)}</span><span class="d">${confidence(r.level)}. Target ${formatRange(c)}</span></button><span class="more"><button class="text" data-check="${r.id}">Details</button><button class="text keep" data-keep="${r.id}" aria-pressed="${kept.has(r.id)}">${kept.has(r.id) ? 'Kept for the whole video ✓' : 'Keep for the whole video'}</button></span></li>`; }).join('')}</ul>` : '<p class="mute">The joints needed here weren’t clear enough to measure.</p>';
+      $$('#checks [data-keep]').forEach((b) => b.addEventListener('click', () => {
+        const id = b.dataset.keep, on = !kept.has(id);
+        if (on) kept.add(id); else { kept.delete(id); manual.set(id, false); }
+        b.setAttribute('aria-pressed', on); b.textContent = on ? 'Kept for the whole video ✓' : 'Keep for the whole video';
+        b.closest('li').classList.toggle('picked', isPicked(id)); paint();
+      }));
       $$('#checks [data-pick]').forEach((b) => b.addEventListener('click', () => {
-        const id = b.dataset.pick, now = !isPicked(id); manual.set(id, now); b.closest('li').classList.toggle('picked', now); paint();
+        const id = b.dataset.pick, now = !isPicked(id); manual.set(id, now); if (!now) kept.delete(id);
+        const k = b.closest('li').querySelector('[data-keep]'); if (k && !now) { k.setAttribute('aria-pressed', false); k.textContent = 'Keep for the whole video'; }
+        b.closest('li').classList.toggle('picked', now); paint();
         if (now && !['hand-path', 'plane', 'pocket'].includes(checkById[id].draw) && i !== s.pos[checkById[id].position]) frame(s.pos[checkById[id].position]);
       }));
       ticks(); if (move) frame(s.pos[p]); else { paint(); offer(); }
