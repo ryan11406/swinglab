@@ -1,7 +1,8 @@
 // Everything is kept in this app's own database on the phone.
 const open = () => new Promise((ok, no) => {
-  const r = indexedDB.open('swinglab', 1);
-  r.onupgradeneeded = () => { for (const s of ['swings', 'tracks', 'videos']) r.result.createObjectStore(s); };
+  const r = indexedDB.open('swinglab', 2);
+  // Version 2 adds 'jobs': analyses still to finish, kept so they survive iOS closing the app.
+  r.onupgradeneeded = () => { for (const s of ['swings', 'tracks', 'videos', 'jobs']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); };
   r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
 });
 let db;
@@ -44,6 +45,15 @@ export async function deleteSwing(id) {
   const shared = all.some((q) => q.id !== id && videoKey(q) === key);
   await run(['swings', 'tracks', 'videos'], 'readwrite', (s, t, v) => { s.delete(id); t.delete(id); if (!shared) v.delete(key); });
 }
+
+/**
+ * Unfinished work. A job is one video waiting to be analyzed, with what's needed to carry on:
+ * { id, file, name, view, source, batch, stick, range, done: [window index…], created }.
+ */
+export const putJob = (job) => run(['jobs'], 'readwrite', (s) => s.put(job, job.id));
+export const listJobs = async () => ((await run(['jobs'], 'readonly', (s) => s.getAll())) || []).sort((a, b) => a.created - b.created);
+export const deleteJob = (id) => run(['jobs'], 'readwrite', (s) => s.delete(id));
+export const clearJobs = () => run(['jobs'], 'readwrite', (s) => s.clear());
 
 /**
  * Everything the analysis saw, without the videos: settings, results and the joint positions of every frame.

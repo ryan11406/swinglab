@@ -151,3 +151,4 @@ select, input[type="number"] { font: inherit; font-weight: 600; color: var(--cha
 .trow[aria-expanded="true"] strong { color: var(--sky); }
 .spark { width: 92px; height: 30px; display: block; } .spark .band { fill: var(--good); opacity: 0.16; }
 .tchart { padding: 4px 0 14px; border-bottom: 1px solid var(--line); }
+.card { background: var(--rise); border-radius: 16px; padding: 16px; margin-top: 12px; } .card h3 { margin: 0 0 4px; } .card .stack { margin-top: 10px; }

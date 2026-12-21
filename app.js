@@ -8,7 +8,7 @@ import * as S from './store.js';
 import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 
-const VERSION = '1.2';
+const VERSION = '1.3';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -155,14 +155,25 @@ const SCREENS = {
   },
 
   async home(_, live) {
-    const swings = await S.listSwings(), last = swings[0];
+    const [swings, jobs, heavy] = await Promise.all([S.listSwings(), S.listJobs().catch(() => []), Pose.heavyReady()]), last = swings[0];
     if (!live()) return;
-    const p = last?.priorities[0], c = p && checkById[p], r = p && last.results.find((m) => m.id === p);
+    const p = last?.priorities[0], c = p && checkById[p], r = p && last.results.find((m) => m.id === p), prefs = S.settings.read();
+    const offer = !heavy && !prefs.accuracyAsked && swings.length > 0;
     app.innerHTML = `
       <div class="hero"><h1>SwingLab</h1>${heroArt()}</div>
+      ${jobs.length ? `<div class="card"><h3>${jobs.length} ${jobs.length === 1 ? 'video' : 'videos'} didn’t finish analyzing</h3><p class="mute small">iOS closed SwingLab before it was done. Swings already finished were kept.</p>
+        <div class="stack" style="margin-top:10px"><button class="main" id="resume">Finish ${jobs.length === 1 ? 'it' : 'them'}</button><button class="text" id="drop">Discard</button></div></div>` : ''}
+      ${offer ? `<div class="card"><h3>More accurate tracking</h3><p class="mute small">A larger tracking model reads joints more reliably, especially when you’re small in the frame or partly hidden. It’s a one-time ${Pose.HEAVY_MB} MB download, and analysis takes about twice as long.</p>
+        <div class="stack" style="margin-top:10px"><button class="second" data-go="settings">Set it up in Settings</button><button class="text" id="later">Not now</button></div></div>` : ''}
       <div class="stack"><button class="main" data-go="view">Analyze a swing</button></div>
       ${c ? `<h2>Work on this next</h2><button class="next" data-go="results" data-arg='${JSON.stringify({ id: last.id })}'><strong>${c.label} ${IN[c.position]}</strong><strong class="t-${r.status}">${formatValue(c, r.value)}</strong><span class="p">${verdict(c, r)}</span></button>` : ''}
       ${swings.length ? `<h2>Recent</h2>${groupedRows(swings, 4)}` : `<h2>Two camera angles, two sets of checks</h2><p class="mute">Face-on shows sway, weight shift and head movement. Down the line shows posture, early extension and hand path. Film both to get the full picture.</p>`}`;
+    $('#resume')?.addEventListener('click', () => {
+      M.unlockSound();
+      go('batch', { items: jobs.map((j) => ({ file: j.file, name: j.name, view: j.view, source: j.source, batch: j.batch, stick: j.stick, range: j.range, created: j.created, jobId: j.id })), autostart: true });
+    });
+    $('#drop')?.addEventListener('click', async () => { for (const j of jobs) dropJob(j.id); await S.clearJobs().catch(() => {}); go('home', {}, { keep: false }); });
+    $('#later')?.addEventListener('click', () => { S.settings.write({ accuracyAsked: true }); go('home', {}, { keep: false }); });
   },
 
   view() {
@@ -298,15 +309,19 @@ const SCREENS = {
     const another = async (blob) => {
       paused = true; rec.disabled = true; box.className = 'cam live-settle';
       tell(`Analyzing swing ${kept.length + skipped + 1}`, 'Set up your next ball');
+      const job = { id: newId(), file: blob, name: `Session swing ${kept.length + skipped + 1}`, view, source: 'live', batch, stick: liveStick, range: null, created: Date.now() };
+      S.putJob(job).catch(() => {});
       try {
-        const res = await M.analyzeClip(blob, { view, hand, heightIn: prefs.heightIn, stick: liveStick, stopped: () => !on, step: (f) => { if (on) tell(`Analyzing swing ${kept.length + skipped + 1}`, `${Math.round(f * 100)}% · set up your next ball`); } });
+        const model = await accuracy();
+        const res = await M.analyzeClip(blob, { view, hand, heightIn: prefs.heightIn, stick: liveStick, model, stopped: () => !on, step: (f) => { if (on) tell(`Analyzing swing ${kept.length + skipped + 1}`, `${Math.round(f * 100)}% · set up your next ball`); } });
         if (!on) return;
         if (res.ok) {
-          const swing = makeSwing(res, { view, source: 'live', prefs, batch });
+          const swing = makeSwing(res, { view, source: 'live', prefs, batch, model });
           await storeSwing(swing, res.track, blob); kept.push(swing.id); sound.done();
           const p = res.priorities[0]; lastNote = p ? `last: ${checkById[p].label.toLowerCase()}` : 'last: nothing stood out';
         } else { skipped++; sound.fail(); lastNote = `last: ${(res.problems.find((q) => q.blocking)?.title || 'not usable').toLowerCase()}`; }
       } catch (e) { if (!on || e.stopped) return; skipped++; sound.fail(); lastNote = 'last: couldn’t be read'; }
+      if (on) dropJob(job.id); // finished, one way or the other. If the session was closed mid-way, Home can finish it.
       tally();
       if (!on) return;
       watch?.reset(); state = ''; cam.roll(); rec.disabled = false; paused = false;
@@ -320,29 +335,61 @@ const SCREENS = {
       return { W, H, vh, sc, ox: (W - vw * sc) / 2, oy: (H - vh * sc) / 2, flip: video.classList.contains('flip') };
     };
     const toScreen = ([x, y]) => { const m = fit(), sx = m.ox + x * m.vh * m.sc; return [m.flip ? m.W - sx : sx, m.oy + y * m.vh * m.sc]; };
+    let loupeAt = null;
     const paintStick = (pts = liveStick ? [liveStick.a, liveStick.b] : []) => {
       if (!sv) return;
       const d = devicePixelRatio || 1, m = fit(); sv.width = m.W * d; sv.height = m.H * d;
       const g = sv.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, m.W, m.H);
-      if (pts.length === 2) { g.strokeStyle = '#8cc8ff'; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.moveTo(...toScreen(pts[0])); g.lineTo(...toScreen(pts[1])); g.stroke(); }
-      for (const q of pts) { g.fillStyle = '#8cc8ff'; g.beginPath(); g.arc(...toScreen(q), 9, 0, 7); g.fill(); }
+      const mark = (offset = [0, 0], z = 1) => {
+        const S2 = (q) => { const p = toScreen(q); return [(p[0] - offset[0]) * z + offset[0], (p[1] - offset[1]) * z + offset[1]]; };
+        if (pts.length === 2) { // thin and dashed, so the real stick shows through
+          g.strokeStyle = '#8cc8ff'; g.lineWidth = 2; g.setLineDash([9, 6]); g.beginPath(); g.moveTo(...S2(pts[0])); g.lineTo(...S2(pts[1])); g.stroke(); g.setLineDash([]);
+        }
+        for (const q of pts) {
+          const [x, y] = S2(q); g.strokeStyle = '#8cc8ff'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 9, 0, 7); g.stroke();
+          g.lineWidth = 1; g.beginPath(); g.moveTo(x - 15, y); g.lineTo(x - 4, y); g.moveTo(x + 4, y); g.lineTo(x + 15, y); g.moveTo(x, y - 15); g.lineTo(x, y - 4); g.moveTo(x, y + 4); g.lineTo(x, y + 15); g.stroke();
+        }
+      };
+      mark();
+      if (loupeAt) { // three times closer, in the top corner away from your finger
+        const [px, py] = toScreen(loupeAt), R = 70, z = 3, lx = px < m.W / 2 ? m.W - R - 14 : R + 14, ly = 190;
+        g.save(); g.beginPath(); g.arc(lx, ly, R, 0, 7); g.clip();
+        g.translate(lx - px * z, ly - py * z); g.scale(z, z);
+        if (m.flip) { g.translate(m.W, 0); g.scale(-1, 1); }
+        g.drawImage(video, m.ox, m.oy, video.videoWidth * m.sc, video.videoHeight * m.sc);
+        g.restore(); g.save(); g.beginPath(); g.arc(lx, ly, R, 0, 7); g.clip();
+        mark([px, py], z); // the marks, magnified the same way
+        g.restore();
+        g.strokeStyle = '#f1f4ea'; g.lineWidth = 2; g.beginPath(); g.arc(lx, ly, R, 0, 7); g.stroke();
+      }
     };
     const setChip = () => { chip.textContent = liveStick ? 'Stick: on' : 'Stick: off'; chip.setAttribute('aria-pressed', !!liveStick); chip.classList.toggle('on', !!liveStick); };
+    const aspect = () => (video.videoWidth / video.videoHeight) || 9 / 16;
     chip?.addEventListener('click', () => {
       if (marking) return;
       if (liveStick) { liveStick = null; setChip(); paintStick(); toast('Alignment measured against the camera’s line'); return; }
       marking = true; const pts = [], layer = document.createElement('div'); layer.className = 'taplayer'; box.append(layer);
+      let drag = -1, raf2 = 0;
       tell('Tap the near end of your stick', 'The end closest to the camera'); chip.textContent = 'Cancel';
-      const done = (ok) => { marking = false; layer.remove(); state = ''; setChip(); paintStick(); if (ok) toast('Stick marked. Swing when ready'); };
-      chip.onclick = () => { if (marking) { done(false); chip.onclick = null; } };
+      const done = (ok) => { marking = false; layer.remove(); loupeAt = null; state = ''; chip.onclick = null; setChip(); paintStick(); if (ok) toast('Stick marked. Swing when ready'); };
+      const valid = () => pts.length === 2 && Number.isFinite(E.stickAim({ a: pts[0], b: pts[1] }, { width: aspect(), hand }));
+      const update = () => {
+        if (pts.length < 2) tell(pts.length ? 'Now tap the far end' : 'Tap the near end of your stick', pts.length ? 'Further down the line, higher in the picture' : 'The end closest to the camera');
+        else if (valid()) tell('Drag the ends to line it up', 'Then tap Use this stick');
+        else tell('That doesn’t run away from the camera', 'Near end low in the picture, far end higher up');
+        chip.textContent = valid() ? 'Use this stick' : 'Cancel';
+      };
+      chip.onclick = () => { if (!marking) return; if (valid()) { liveStick = { a: pts[0], b: pts[1] }; done(true); } else done(false); };
+      const toPicture = (e) => { const m = fit(), r = video.getBoundingClientRect(), sx0 = e.clientX - r.left, sx = m.flip ? m.W - sx0 : sx0; return [(sx - m.ox) / m.sc / m.vh, (e.clientY - r.top - m.oy) / m.sc / m.vh]; };
+      const live2 = () => { if (!marking) return; paintStick(pts); if (loupeAt) raf2 = requestAnimationFrame(live2); }; // keep the magnifier moving with the video
       layer.addEventListener('pointerdown', (e) => {
-        const m = fit(), r = video.getBoundingClientRect(), sx0 = e.clientX - r.left, sx = m.flip ? m.W - sx0 : sx0;
-        pts.push([(sx - m.ox) / m.sc / m.vh, (e.clientY - r.top - m.oy) / m.sc / m.vh]); paintStick(pts);
-        if (pts.length === 1) return tell('Now tap the far end', 'Further down the line, higher in the picture');
-        const cand = { a: pts[0], b: pts[1] };
-        if (Number.isFinite(E.stickAim(cand, { width: m.W ? (video.videoWidth / video.videoHeight) : 9 / 16, hand }))) { liveStick = cand; chip.onclick = null; done(true); }
-        else { pts.length = 0; paintStick(pts); tell('That didn’t run away from the camera', 'Tap the near end low in the picture, then the far end'); }
+        const q = toPicture(e), near = pts.map((p) => Math.hypot(p[0] - q[0], p[1] - q[1]));
+        if (pts.length < 2 && !(pts.length && near[0] < 0.04)) { pts.push(q); drag = pts.length - 1; } else drag = near.indexOf(Math.min(...near));
+        pts[drag] = loupeAt = q; layer.setPointerCapture(e.pointerId); cancelAnimationFrame(raf2); live2(); update();
       });
+      layer.addEventListener('pointermove', (e) => { if (drag < 0) return; pts[drag] = loupeAt = toPicture(e); });
+      const up = () => { drag = -1; loupeAt = null; cancelAnimationFrame(raf2); paintStick(pts); update(); };
+      layer.addEventListener('pointerup', up); layer.addEventListener('pointercancel', up);
     });
     addEventListener('resize', () => paintStick());
     $('#end')?.addEventListener('click', () => { const ids = kept.length; leave(); leave = null; if (ids) go('session', { batch }, { keep: false }); else back(); });
@@ -379,14 +426,17 @@ const SCREENS = {
   },
 
   async working(arg, live) {
-    const { view, file, range, source, scan, stick = null } = arg, prefs = S.settings.read();
+    const { view, file, range, source, scan, stick = null } = arg, prefs = S.settings.read(), model = await accuracy();
+    // Saved first, so if iOS closes SwingLab part way, Home offers to finish it.
+    const job = { id: newId(), file, name: file.name || (source === 'live' ? 'Live swing' : 'Video'), view, source, batch: null, stick, range: range || null, created: Date.now() };
+    S.putJob(job).catch(() => {});
     app.className = 'full';
     app.innerHTML = `<div class="working"><canvas></canvas><div class="low"><h2 style="margin:0" id="what">Opening the video</h2><div class="meter"><i></i></div><p class="mute small">${sound.on() ? 'Keep SwingLab open. It’ll chime when it’s done.' : 'Keep SwingLab open until it’s done.'}</p><button class="text" data-go="source" data-arg='${JSON.stringify({ view })}'>Cancel</button></div></div>`;
-    leave = keepAwake();
+    const release = keepAwake(); leave = () => { release(); dropJob(job.id); };
     const out = $('.working canvas'), x = out.getContext('2d'); let n = 0;
     let result;
     try {
-      result = await M.analyzeClip(file, { view, hand: prefs.hand, heightIn: prefs.heightIn, range, scan, stick, stopped: () => !live(), step: (f, text, frame, p) => {
+      result = await M.analyzeClip(file, { view, hand: prefs.hand, heightIn: prefs.heightIn, range, scan, stick, model, stopped: () => !live(), step: (f, text, frame, p) => {
         if (!live()) return;
         $('#what').textContent = text; $('.meter i').style.width = `${f * 100}%`;
         if (!frame || n++ % 2) return;
@@ -404,81 +454,105 @@ const SCREENS = {
     if (!live()) return;
     if (!result.ok) { sound.fail(); return go('refused', { ...arg, result }, { keep: false }); }
     sound.done();
-    await finishSwing(result, { view, source, file, prefs, clip: range || null });
+    await finishSwing(result, { view, source, file, prefs, clip: range || null, model });
   },
 
   // Many videos, analyzed one after another. Each video can hold several swings.
-  async batch({ view, items, autostart = false }, live) {
+  // Many videos, analyzed one after another. Each video can hold several swings.
+  // The queue is saved as it goes, so if iOS closes SwingLab, Home offers to finish it.
+  async batch({ view = null, items, autostart = false }, live) {
     const prefs = S.settings.read(), batch = newId();
-    const rows = items.map((it, k) => ({ ...it, k, state: 'Waiting', done: [], skipped: [] }));
+    const rows = items.map((it, k) => ({ ...it, k, state: it.jobId ? 'Waiting to finish' : 'Waiting', done: [], skipped: [] }));
+    const views = [...new Set(rows.map((r) => r.view || view))];
     app.innerHTML = `${bar(`${items.length} ${items.length === 1 ? 'video' : 'videos'}`)}
-      <h1>Analyze them all</h1><p class="lede">${VIEW[view]}. Each video is searched for swings, and each swing is trimmed and analyzed. A video with three swings gives three results.</p>
+      <h1>${rows.some((r) => r.jobId) ? 'Finish analyzing' : 'Analyze them all'}</h1><p class="lede">${views.length === 1 ? `${VIEW[views[0]]}. ` : ''}Each video is searched for swings, and each swing is trimmed and analyzed. A video with three swings gives three results.</p>
       <canvas id="peek" style="display:none;width:100%;height:260px;object-fit:contain;border-radius:14px;background:#050d0c;margin-top:16px"></canvas>
       <div class="meter" id="all"><i></i></div><p class="mute small" id="sum" role="status"></p>
       <ul class="rows" id="list" style="margin-top:12px"></ul>
       <div class="stack"><button class="main" id="go">Start</button></div>
-      <p class="mute small" style="margin-top:14px">${sound.on() ? 'Keep SwingLab open. It chimes after each swing and plays a longer chime at the end.' : 'Keep SwingLab open while it works.'}</p>`;
+      <p class="mute small" style="margin-top:14px">${sound.on() ? 'It chimes after each swing and plays a longer chime at the end.' : ''} If you switch apps, it pauses and carries on when you come back. If iOS closes SwingLab, finish from Home.</p>`;
     const list = $('#list'), btn = $('#go'), peek = $('#peek'), px = peek.getContext('2d');
     const paint = () => {
       list.innerHTML = rows.map((r) => `<li><div class="row" style="display:block"><strong style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.name || `Video ${r.k + 1}`)}</strong><span class="mute small">${esc(r.state)}</span>${r.skipped.length ? `<span class="small t-work" style="display:block">${r.skipped.map(esc).join(' ')}</span>` : ''}</div></li>`).join('');
     };
+    const say = (r, text) => { const el = $(`#list li:nth-child(${r.k + 1}) .mute`); if (el) el.textContent = text; };
     paint();
     let running = false, stopped = false, n = 0;
-    const preview = (frame, p) => {
+    const preview = (frame, p, v) => {
       if (!frame || n++ % 3) return;
       if (peek.width !== frame.width) { peek.width = frame.width; peek.height = frame.height; }
       px.setTransform(1, 0, 0, 1, 0, 0); px.drawImage(frame, 0, 0);
-      if (p) { px.scale(peek.height, peek.height); drawOverlay(px, { frame: { p }, view, hand: prefs.hand, skeleton: true }); }
+      if (p) { px.scale(peek.height, peek.height); drawOverlay(px, { frame: { p }, view: v, hand: prefs.hand, skeleton: true }); }
     };
     leave = () => { stopped = true; };
+    const sessions = new Set();
     const run = async () => {
       running = true; stopped = false; btn.textContent = 'Stop'; peek.style.display = 'block';
       const release = keepAwake(); leave = () => { stopped = true; release(); };
       const halt = () => stopped || !live();
+      const model = await accuracy();
+      // Save the queue first, so nothing is lost if iOS closes the app part way.
+      for (const r of rows) {
+        if (r.jobId || halt()) continue;
+        r.state = 'Saving the queue'; paint();
+        const job = { id: newId(), file: r.file, name: r.name, view: r.view || view, source: r.source || 'upload', batch: r.batch === undefined ? batch : r.batch, stick: r.stick || null, range: r.range || null, created: Date.now() + r.k };
+        try { await S.putJob(job); r.jobId = job.id; } catch { /* no room: carry on without the safety net */ }
+        Object.assign(r, { view: job.view, source: job.source, batch: job.batch }); r.state = 'Waiting'; paint();
+      }
       for (const r of rows) {
         if (halt()) break;
         if (r.state.startsWith('Done')) continue;
+        const v = r.view || view, prog = jobProgress(r.jobId);
         try {
           r.state = 'Finding swings'; paint();
-          const scan = r.scan || await M.scanClip(r.file, { stopped: halt, step: (f, text, frame, p) => {
-            r.state = `Finding swings ${Math.round(f * 100)}%`; $('#list li:nth-child(' + (r.k + 1) + ') .mute').textContent = r.state; preview(frame, p);
-          } });
+          const scan = r.scan || await M.scanClip(r.file, { range: r.range || undefined, stopped: halt, step: (f, text, frame, p) => { say(r, `Finding swings ${Math.round(f * 100)}%`); preview(frame, p, v); } });
           r.scan = scan;
           if (!scan.swings.length) {
             r.state = 'No full swing found';
             r.skipped = [scan.coverage < 0.5
               ? `You were only found in ${Math.round(scan.coverage * 100)}% of this video. Backlighting, being small in the frame or someone else in view can cause this.`
               : 'You were tracked, but no complete swing from a still setup to the finish was found. If the swing is there, open this video on its own and drag the ends to it.'];
+            if (r.jobId) dropJob(r.jobId);
             paint(); continue;
           }
-          const videoId = newId();
-          let kept = false;
+          prog.videoId ||= newId();
           for (let w = 0; w < scan.swings.length; w++) {
             if (halt()) break;
+            if (prog.done.includes(w)) continue; // finished before iOS closed the app
             const win = scan.swings[w], label = scan.swings.length > 1 ? `Swing ${w + 1} of ${scan.swings.length}` : 'Swing';
-            const res = await M.analyzeClip(r.file, { view, hand: prefs.hand, heightIn: prefs.heightIn, range: [win.start, win.end], scan, stopped: halt, step: (f, text, frame, p) => {
-              const el = $('#list li:nth-child(' + (r.k + 1) + ') .mute'); if (el) el.textContent = `${label}: ${text.toLowerCase()} ${Math.round(f * 100)}%`;
+            const res = await M.analyzeClip(r.file, { view: v, hand: prefs.hand, heightIn: prefs.heightIn, range: [win.start, win.end], scan, stick: r.stick || null, model, stopped: halt, step: (f, text, frame, p) => {
+              say(r, `${label}: ${text.toLowerCase()} ${Math.round(f * 100)}%`);
               $('#all i').style.width = `${((rows.indexOf(r) + (w + f) / scan.swings.length) / rows.length) * 100}%`;
-              preview(frame, p);
+              preview(frame, p, v);
             } });
-            if (!res.ok) { r.skipped.push(`${label}: ${res.problems.find((q) => q.blocking)?.title || 'couldn’t be analyzed'}.`); continue; }
-            // Order swings by when they happened in the video, so the history reads the right way round.
-            const swing = makeSwing(res, { view, source: 'upload', prefs, batch, videoId, clip: [win.start, win.end], date: Date.now() + w });
-            const saved = await storeSwing(swing, res.track, kept ? null : r.file);
-            kept ||= saved;
-            r.done.push(swing.id); sound.tick();
+            if (!res.ok) r.skipped.push(`${label}: ${res.problems.find((q) => q.blocking)?.title || 'couldn’t be analyzed'}.`);
+            else {
+              // Order swings by when they happened in the video, so the history reads the right way round.
+              const swing = makeSwing(res, { view: v, source: r.source || 'upload', prefs, batch: r.batch, videoId: prog.videoId, clip: [win.start, win.end], date: (r.created || Date.now()) + w, model });
+              const saved = await storeSwing(swing, res.track, prog.kept ? null : r.file);
+              prog.kept ||= saved; r.done.push(swing.id); sound.tick();
+              if (r.batch) sessions.add(r.batch);
+            }
+            prog.done.push(w); saveProgress(r.jobId, prog);
           }
-          r.state = halt() ? 'Stopped' : `Done: ${r.done.length} ${r.done.length === 1 ? 'swing' : 'swings'}`;
-        } catch (e) { r.state = e.stopped ? 'Stopped' : e.message || 'This video can’t be read.'; }
+          if (!halt() && r.jobId) dropJob(r.jobId);
+          r.state = halt() ? 'Paused' : `Done: ${r.done.length} ${r.done.length === 1 ? 'swing' : 'swings'}`;
+        } catch (e) {
+          r.state = e.stopped ? 'Paused' : e.message || 'This video can’t be read.';
+          // A video that can't be opened never will be, so don't keep offering it. One that stopped responding can be retried.
+          if (!e.stopped && !/stopped responding/.test(e.message || '')) dropJob(r.jobId);
+        }
         paint();
       }
       release(); running = false;
       if (!live()) return;
       const total = rows.reduce((a, r) => a + r.done.length, 0);
       $('#all i').style.width = '100%';
-      $('#sum').textContent = stopped ? `Stopped. ${total} ${total === 1 ? 'swing' : 'swings'} saved.` : `${total} ${total === 1 ? 'swing' : 'swings'} analyzed.`;
+      $('#sum').textContent = stopped ? `Paused. ${total} ${total === 1 ? 'swing' : 'swings'} saved. The rest can be finished from Home.` : `${total} ${total === 1 ? 'swing' : 'swings'} analyzed.`;
       if (!stopped) (total ? sound.done() : sound.fail());
-      btn.textContent = total ? 'See the results' : 'Back'; btn.onclick = () => (total ? go('session', { batch }, { keep: false }) : back());
+      const one = sessions.size === 1 ? [...sessions][0] : null;
+      btn.textContent = total ? 'See the results' : 'Back';
+      btn.onclick = () => (total ? (one ? go('session', { batch: one }, { keep: false }) : go('history', {}, { keep: false })) : back());
     };
     btn.onclick = () => { if (running) { stopped = true; btn.textContent = 'Stopping'; return; } M.unlockSound(); run(); };
     if (autostart) run();
@@ -537,7 +611,7 @@ const SCREENS = {
       <h2>Tempo</h2><p><strong style="font-size:24px">${t.ratio.toFixed(1)} to 1</strong></p>${t.level !== 'low' ? `<p class="small" style="margin-top:4px">Backswing ${t.back.toFixed(2)} s · Downswing ${t.down.toFixed(2)} s</p>` : ''}<p class="mute">Backswing time against downswing time. Most tour players fall between about 2.7 and 5.1 to 1, so use this to check you’re consistent, not to chase a number.</p><p class="mute small" style="margin-top:6px">${confidence(t.level)}${t.level === 'low' ? '. Slo-mo clips can change speed partway through, which shifts this.' : ''}</p>
       ${t.handMph ? `<h2>Hand speed</h2><p><strong style="font-size:24px">${Math.round(t.handMph)} mph</strong></p><p class="mute">The fastest your hands moved on the way down. It’s your hands, not the clubhead, which moves several times faster. Use it to compare your own swings.</p>` : ''}
       ${notes.length ? `<h2>About this video</h2>${notes.map((p) => `<div class="note">${mark('work')}<div><strong>${p.title}</strong><span>${p.text}</span></div></div>`).join('')}` : ''}
-      <p class="mute small" style="margin-top:28px">Filmed at ${s.realFps} frames a second${s.timing.slow > 1 ? ', from a slo-mo clip' : ''}. SwingLab follows your body, not the club or ball, so it can’t tell you about clubface, club path or ball flight.</p>`;
+      <p class="mute small" style="margin-top:28px">Filmed at ${s.realFps} frames a second${s.timing.slow > 1 ? ', from a slo-mo clip' : ''}, tracked with ${s.model === 'heavy' ? 'high-accuracy' : 'standard'} tracking. SwingLab follows your body, not the club or ball, so it can’t tell you about clubface, club path or ball flight.</p>`;
     const del = $('#del'); let sure = false;
     del.addEventListener('click', async () => { if (!sure) { sure = true; del.textContent = 'Delete?'; setTimeout(() => { sure = false; if (del.isConnected) del.innerHTML = icon('trash'); }, 3000); return; } await S.deleteSwing(id); toast('Swing deleted'); go(s.batch ? 'session' : 'home', s.batch ? { batch: s.batch } : {}, { keep: false }); });
     $$('.strip button').forEach((b) => b.addEventListener('click', () => go('timeline', { id, position: b.dataset.pos })));
@@ -717,7 +791,7 @@ const SCREENS = {
     let everyone = all ?? (mates.length > 1 && s.source === 'live');
     const pts = s.stick ? [s.stick.a, s.stick.b] : [];
     app.innerHTML = `${bar('Alignment stick')}
-      <p class="lede" style="margin-top:4px">Tap the end of your stick nearest the camera, then the far end. Alignment is then measured against the stick, not the camera’s line.</p>
+      <p class="lede" style="margin-top:4px">Tap the end of your stick nearest the camera, then the far end. Drag either end to line it up; a magnifier shows what’s under your finger. Alignment is then measured against the stick, not the camera’s line.</p>
       <div class="stage" style="--aspect:${s.width}"><div class="box"><canvas id="pic"></canvas></div></div>
       <p class="small" id="read" role="status" style="margin-top:10px;text-align:center"></p>
       ${mates.length > 1 ? `<div class="choice" id="who"><button data-v="one" aria-pressed="${!everyone}">This swing</button><button data-v="all" aria-pressed="${everyone}">All ${mates.length} in this session</button></div><p class="mute small">Use all if the camera and stick didn’t move during the session.</p>` : ''}
@@ -732,36 +806,62 @@ const SCREENS = {
     if (!img && s.thumbs?.address) img = await new Promise((ok) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => ok(null); im.src = s.thumbs.address; });
     if (!live()) return;
     const stick = () => (pts.length === 2 ? { a: pts[0], b: pts[1] } : null);
+    let dragging = -1, loupe = null; // loupe: the point being dragged, shown magnified
+    const u = (px) => px / H; // canvas pixels to picture heights
+    const scene = (g) => { // everything drawn over the picture: horizon, stick line, points
+      g.strokeStyle = 'rgba(241,244,234,0.35)'; g.lineWidth = u(1.5); g.setLineDash([u(8), u(8)]);
+      g.beginPath(); g.moveTo(0, 0.5); g.lineTo(s.width, 0.5); g.stroke();
+      if (pts.length === 2) {
+        const [n, f] = pts[0][1] >= pts[1][1] ? pts : [pts[1], pts[0]], rise = n[1] - f[1];
+        if (rise > 0.015) { // carried on to the horizon, faintly
+          const vx = n[0] + ((f[0] - n[0]) * (n[1] - 0.5)) / rise;
+          g.strokeStyle = 'rgba(140,200,255,0.4)'; g.lineWidth = u(1.5); g.setLineDash([u(4), u(6)]);
+          g.beginPath(); g.moveTo(f[0], f[1]); g.lineTo(vx, 0.5); g.stroke();
+        }
+        // Thin and dashed, so the real stick shows through the gaps.
+        g.strokeStyle = '#8cc8ff'; g.lineWidth = u(2.5); g.setLineDash([u(10), u(7)]);
+        g.beginPath(); g.moveTo(...pts[0]); g.lineTo(...pts[1]); g.stroke();
+      }
+      g.setLineDash([]);
+      pts.forEach((q, k) => { // a small ring with a gap in the middle, so the spot underneath stays visible
+        g.strokeStyle = k ? '#8cc8ff' : '#f1f4ea'; g.lineWidth = u(2.5);
+        g.beginPath(); g.arc(q[0], q[1], u(11), 0, 7); g.stroke();
+        g.lineWidth = u(1.2); g.beginPath();
+        g.moveTo(q[0] - u(18), q[1]); g.lineTo(q[0] - u(5), q[1]); g.moveTo(q[0] + u(5), q[1]); g.lineTo(q[0] + u(18), q[1]);
+        g.moveTo(q[0], q[1] - u(18)); g.lineTo(q[0], q[1] - u(5)); g.moveTo(q[0], q[1] + u(5)); g.lineTo(q[0], q[1] + u(18)); g.stroke();
+      });
+    };
     const draw = () => {
       cx.setTransform(1, 0, 0, 1, 0, 0); cx.fillStyle = '#050d0c'; cx.fillRect(0, 0, cv.width, cv.height);
       if (img) cx.drawImage(img, 0, 0, cv.width, cv.height);
-      cx.scale(H, H);
-      // The horizon, where the stick's line should be heading.
-      cx.strokeStyle = 'rgba(241,244,234,0.35)'; cx.lineWidth = 1.5 / H; cx.setLineDash([8 / H, 8 / H]);
-      cx.beginPath(); cx.moveTo(0, 0.5); cx.lineTo(s.width, 0.5); cx.stroke(); cx.setLineDash([]);
-      if (pts.length === 2) {
-        const [n, f] = pts[0][1] >= pts[1][1] ? pts : [pts[1], pts[0]], rise = n[1] - f[1];
-        if (rise > 0.015) {
-          const vx = n[0] + ((f[0] - n[0]) * (n[1] - 0.5)) / rise;
-          cx.strokeStyle = 'rgba(140,200,255,0.55)'; cx.lineWidth = 2 / H; cx.setLineDash([10 / H, 8 / H]);
-          cx.beginPath(); cx.moveTo(f[0], f[1]); cx.lineTo(vx, 0.5); cx.stroke(); cx.setLineDash([]);
-        }
-        cx.strokeStyle = '#8cc8ff'; cx.lineWidth = 6 / H; cx.lineCap = 'round';
-        cx.beginPath(); cx.moveTo(...pts[0]); cx.lineTo(...pts[1]); cx.stroke();
+      cx.scale(H, H); scene(cx);
+      if (loupe) { // three times closer, in the top corner away from your finger
+        const z = 3, R = 0.13, cxl = loupe[0] < s.width / 2 ? s.width - R - 0.02 : R + 0.02, cyl = R + 0.02;
+        cx.save(); cx.beginPath(); cx.arc(cxl, cyl, R, 0, 7); cx.clip();
+        cx.fillStyle = '#050d0c'; cx.fillRect(cxl - R, cyl - R, 2 * R, 2 * R);
+        cx.translate(cxl - loupe[0] * z, cyl - loupe[1] * z); cx.scale(z, z);
+        if (img) cx.drawImage(img, 0, 0, s.width, 1);
+        scene(cx); cx.restore();
+        cx.strokeStyle = '#f1f4ea'; cx.lineWidth = u(2); cx.beginPath(); cx.arc(cxl, cyl, R, 0, 7); cx.stroke();
       }
-      pts.forEach((q, k) => { cx.fillStyle = k ? '#8cc8ff' : '#f1f4ea'; cx.beginPath(); cx.arc(q[0], q[1], 14 / H, 0, 7); cx.fill(); });
       const a = E.stickAim(stick(), { width: s.width, hand: s.hand });
       $('#read').textContent = pts.length < 2 ? (pts.length ? 'Now tap the far end.' : 'Tap the end of the stick nearest the camera.')
-        : Number.isFinite(a) ? `Your stick points ${Math.abs(a) < 0.5 ? 'straight down the camera’s line' : `${Math.abs(a).toFixed(0)}° ${a > 0 ? 'left' : 'right'} of the camera’s line`}${s.hand === 'left' ? '' : ''}.`
-        : 'Those taps don’t run away from the camera. Tap the near end low in the picture and the far end higher up.';
+        : Number.isFinite(a) ? `Your stick points ${Math.abs(a) < 0.5 ? 'straight down the camera’s line' : `${Math.abs(a).toFixed(0)}° ${a > 0 ? 'left' : 'right'} of the camera’s line`}. Drag either end to fine-tune.`
+        : 'Those points don’t run away from the camera. Put the near end low in the picture and the far end higher up.';
       $('#ok').disabled = !Number.isFinite(a);
     };
     draw();
+    cv.style.touchAction = 'none'; // dragging a point mustn't scroll the page
+    const at = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.height, (e.clientY - r.top) / r.height]; };
     cv.addEventListener('pointerdown', (e) => {
-      const r = cv.getBoundingClientRect(), q = [(e.clientX - r.left) / r.height, (e.clientY - r.top) / r.height];
-      if (pts.length >= 2) pts.length = 0;
-      pts.push(q); draw();
+      const q = at(e), near = pts.map((p) => Math.hypot(p[0] - q[0], p[1] - q[1]));
+      if (pts.length < 2 && !(pts.length && near[0] < 0.04)) { pts.push(q); dragging = pts.length - 1; }
+      else dragging = near.indexOf(Math.min(...near)); // grab the nearest end; a tap elsewhere pulls it there
+      pts[dragging] = q; loupe = q; cv.setPointerCapture(e.pointerId); draw();
     });
+    cv.addEventListener('pointermove', (e) => { if (dragging < 0) return; pts[dragging] = loupe = at(e); draw(); });
+    const drop = () => { dragging = -1; loupe = null; draw(); };
+    cv.addEventListener('pointerup', drop); cv.addEventListener('pointercancel', drop);
     $('#redo').addEventListener('click', () => { pts.length = 0; draw(); });
     $$('#who button').forEach((b) => b.addEventListener('click', () => { everyone = b.dataset.v === 'all'; $$('#who button').forEach((k) => k.setAttribute('aria-pressed', k === b)); }));
     const apply = async (value) => {
@@ -810,10 +910,10 @@ const SCREENS = {
     : '<p class="mute">This needs at least 3 swings in your last 7 days of practice and 3 in the month before. Keep going and it fills in.</p>'}
       <h2>Over time</h2>
       <div class="choice" id="span">${[[30, '30 days'], [90, '90 days'], [0, 'All']].map(([v, t]) => `<button data-v="${v}" aria-pressed="${v === span}">${t}</button>`).join('')}</div>
-      ${options.length ? `<p class="mute small">Every measurement at a glance: its trend and latest day. Tap one for the full chart.</p>
+      ${options.length ? `<p class="mute small">Each row: the shaded box is the target range, and the dot is your latest day. Inside the box is on target; above or below shows which way you’re off.${days > 1 ? ' The line shows earlier days.' : ' Practice on more days and a trend line appears.'} Tap a row for the full chart.</p>
         ${E.POSITIONS.filter((p) => options.some((c) => c.position === p)).map((p) => `<h3 class="tgroup">${E.POSITION_NAMES[p]}</h3><ul class="trows">${options.filter((c) => c.position === p).map((c) => {
           const dd = T.byDay(T.readings(inSpan, c.id)), last = dd[dd.length - 1], st = statOf(c, last.median);
-          return `<li><button class="trow" data-metric="${c.id}" aria-expanded="false"><span><strong>${c.label}</strong><small>${dd.reduce((a, x) => a + x.n, 0)} swings</small></span>${spark(dd, c)}<span class="v t-${st}">${formatValue(c, last.median)}</span></button><div class="tchart" hidden></div></li>`;
+          return `<li><button class="trow" data-metric="${c.id}" aria-expanded="false"><span><strong>${c.label}</strong><small>${dd.reduce((a, x) => a + x.n, 0)} swings</small></span>${spark(dd, c, st)}<span class="v t-${st}">${formatValue(c, last.median)}</span></button><div class="tchart" hidden></div></li>`;
         }).join('')}</ul>`).join('')}`
     : '<p class="mute">Not enough confident readings in this period yet.</p>'}
       ${tempoDays.length ? `<h2>Tempo</h2>${dayChart(tempoDays, { band: [2.7, 5.1], fmt: (v) => `${v.toFixed(1)}:1`, label: 'Tempo' })}<p class="mute small">Shaded: the range most tour players fall in. Consistency matters more than the number.</p>` : ''}
@@ -840,9 +940,14 @@ const SCREENS = {
   },
 
   async settings(_, live) {
-    const s = S.settings.read(), [mb, swings] = await Promise.all([S.space(), S.listSwings()]);
+    const s = S.settings.read(), [mb, swings, heavy] = await Promise.all([S.space(), S.listSwings(), Pose.heavyReady()]);
     if (!live()) return;
+    const high = s.accuracy !== 'standard' && heavy;
     app.innerHTML = `<h1>Settings</h1>${profile(s)}
+      <h2>Tracking accuracy</h2><p class="mute">High accuracy uses a larger tracking model and reads every frame of the swing. It’s better at finding your joints when you’re small in the picture or partly hidden. Analysis takes about twice as long.</p>
+      <div class="choice" id="acc" style="margin-top:12px"><button data-v="high" aria-pressed="${high}">High accuracy</button><button data-v="standard" aria-pressed="${!high}">Standard</button></div>
+      <p class="mute small" id="accnote" role="status">${heavy ? (high ? 'Recommended. The high-accuracy model is on this phone.' : 'The high-accuracy model is on this phone, ready when you want it.') : `High accuracy needs a one-time ${Pose.HEAVY_MB} MB download. Best on Wi-Fi.`}</p>
+      <div class="meter" id="accbar" hidden><i></i></div>
       <h2>Your data</h2><p class="mute">${swings.length} ${swings.length === 1 ? 'swing' : 'swings'} on this phone${mb ? `, using about ${mb < 1000 ? `${Math.round(mb)} MB` : `${(mb / 1000).toFixed(1)} GB`} with the app` : ''}. Deleting the SwingLab icon deletes them too, so save a backup now and then.</p>
       <div class="stack" style="margin-top:14px"><button class="second" id="save" ${swings.length ? '' : 'disabled'}>Save a backup</button><label class="second">Restore a backup<input type="file" id="load"></label></div>
       <h2>Sound</h2><p class="mute">A chime when an analysis finishes, so you can set up your next shot without watching the screen. Take the phone off silent to hear it.</p>
@@ -855,6 +960,23 @@ const SCREENS = {
       <h2>Privacy</h2><p class="mute">Videos and results never leave this phone. The only thing SwingLab ever downloads is the app and its pose model.</p>
       <p class="mute small" style="margin-top:24px">Version ${VERSION}</p><button class="text" id="update">Check for an app update</button>`;
     wireProfile();
+    $$('#acc button').forEach((b) => b.addEventListener('click', async () => {
+      const want = b.dataset.v, note = $('#accnote');
+      S.settings.write({ accuracyAsked: true });
+      if (want === 'standard') { S.settings.write({ accuracy: 'standard' }); $$('#acc button').forEach((k) => k.setAttribute('aria-pressed', k === b)); note.textContent = 'Standard tracking. Faster, a little less reliable.'; return; }
+      if (!(await Pose.heavyReady())) {
+        $$('#acc button').forEach((k) => (k.disabled = true)); $('#accbar').hidden = false;
+        try {
+          await Pose.downloadHeavy((f) => { $('#accbar i').style.width = `${f * 100}%`; note.textContent = `Downloading the high-accuracy model: ${Math.round(f * 100)}%`; });
+        } catch (e) {
+          $$('#acc button').forEach((k) => (k.disabled = false)); $('#accbar').hidden = true;
+          note.textContent = `The download didn’t finish (${e.message}). Check your connection and try again.`; return;
+        }
+        $$('#acc button').forEach((k) => (k.disabled = false)); $('#accbar').hidden = true;
+      }
+      S.settings.write({ accuracy: 'high' }); $$('#acc button').forEach((k) => k.setAttribute('aria-pressed', k === b));
+      note.textContent = 'High accuracy is on for new analyses.';
+    }));
     $$('#snd button').forEach((b) => b.addEventListener('click', () => { S.settings.write({ sound: b.dataset.v === 'on' }); $$('#snd button').forEach((k) => k.setAttribute('aria-pressed', k === b)); if (b.dataset.v === 'on') { M.unlockSound(); sound.done(); } }));
     $('#test').addEventListener('click', () => { M.unlockSound(); M.tone(660, 880, 1320); toast('If you heard nothing, check the silent switch and volume'); });
     $('#data').addEventListener('click', async (e) => {
@@ -914,12 +1036,18 @@ const SCREENS = {
 // ───────────── shared pieces of screens ─────────────
 /** Everything a swing's numbers depend on, re-worked out after a position is moved or a stick is marked. */
 const remeasure = (s, track) => E.measure(track, s.pos, { view: s.view, hand: s.hand, heightIn: s.heightIn, width: s.width, stick: s.stick || null, realFps: s.realFps, quality: s.problems, corrected: s.corrected, timing: s.timing });
+// Progress on a saved job: which swings in the video are finished. Kept apart from the job so the video isn't rewritten.
+const jobProgress = (id) => { try { return { done: [], ...JSON.parse(localStorage.getItem(`swinglab-job-${id}`) || '{}') }; } catch { return { done: [] }; } };
+const saveProgress = (id, prog) => { if (id) try { localStorage.setItem(`swinglab-job-${id}`, JSON.stringify(prog)); } catch { /* full */ } };
+const dropJob = (id) => { if (!id) return; S.deleteJob(id).catch(() => {}); try { localStorage.removeItem(`swinglab-job-${id}`); } catch { /* fine */ } };
+/** Which tracker to analyze with: the high-accuracy one when chosen and downloaded. */
+const accuracy = async () => (S.settings.read().accuracy !== 'standard' && await Pose.heavyReady() ? 'heavy' : 'full');
 const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-function makeSwing(r, { view, source, prefs, batch = null, videoId = null, clip = null, date = Date.now() }) {
+function makeSwing(r, { view, source, prefs, batch = null, videoId = null, clip = null, date = Date.now(), model = 'full' }) {
   return {
     id: newId(), date, view, source, hand: prefs.hand, heightIn: prefs.heightIn, width: r.width, fps: r.fps, realFps: r.realFps,
     timing: r.timing, pos: r.pos, thumbs: r.thumbs, results: r.results, statuses: r.statuses, priorities: r.priorities, tempo: r.tempo, problems: r.problems, corrected: {},
-    detect: r.detect, batch, videoId, clip, stick: r.stick || null,
+    detect: r.detect, batch, videoId, clip, stick: r.stick || null, model,
   };
 }
 /** Saves a swing. Returns false when only the numbers fitted. */
@@ -1018,7 +1146,7 @@ function rails(s) {
 }
 
 /** A tiny trend line for a list row: daily typical values, with the target band behind. */
-function spark(days, c) {
+function spark(days, c, status = 'chalk') {
   const W = 92, H = 30, vals = days.map((d) => d.median), band = c.range[1] === 180 ? [c.range[0], Math.max(...vals, c.range[0]) + 1] : c.range;
   let lo = Math.min(...vals, band[0]), hi = Math.max(...vals, band[1]);
   const pad = (hi - lo) * 0.1 || 1; lo -= pad; hi += pad;
@@ -1026,7 +1154,7 @@ function spark(days, c) {
   const last = days[days.length - 1];
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" aria-hidden="true"><rect class="band" x="0" width="${W}" y="${y(band[1]).toFixed(1)}" height="${Math.max(1, y(band[0]) - y(band[1])).toFixed(1)}" rx="2"/>
     ${days.length > 1 ? `<path d="M${days.map((d, k) => `${x(k).toFixed(1)} ${y(d.median).toFixed(1)}`).join('L')}" fill="none" stroke="${COLOR.chalk}" stroke-width="1.6" stroke-linejoin="round" opacity="0.8"/>` : ''}
-    <circle cx="${x(days.length - 1).toFixed(1)}" cy="${y(last.median).toFixed(1)}" r="3" fill="${COLOR.chalk}"/></svg>`;
+    <circle cx="${x(days.length - 1).toFixed(1)}" cy="${y(last.median).toFixed(1)}" r="3.6" fill="${COLOR[status] || COLOR.chalk}" stroke="#10211f" stroke-width="1.2"/></svg>`;
 }
 
 /** A small chart of daily values: dot for the typical value, bar for the middle half. Shaded band is the target. */

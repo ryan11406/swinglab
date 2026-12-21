@@ -1,5 +1,5 @@
 // Reading frames out of a video, and recording from the camera.
-import { startPose, detect } from './pose.js';
+import { startPose, restartPose, detect } from './pose.js';
 import { analyze, findSwings, clamp, median, POSITIONS } from './engine.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -27,15 +27,39 @@ export async function openClip(blob) {
   return { video: v, width: v.videoWidth, height: v.videoHeight, duration: v.duration, close };
 }
 
+/** Resolves once SwingLab is on screen. iOS freezes it in the background, so work waits here rather than half-running. */
+export const onScreen = () => (document.visibilityState !== 'hidden' ? Promise.resolve() : new Promise((ok) => {
+  const f = () => { if (document.visibilityState !== 'hidden') { document.removeEventListener('visibilitychange', f); ok(); } };
+  document.addEventListener('visibilitychange', f);
+}));
+// Counts trips to the background, so work in progress can tell it was frozen and needs to check its tools.
+export let awayCount = 0;
+document.addEventListener?.('visibilitychange', () => { if (document.visibilityState === 'hidden') awayCount++; });
+
+/**
+ * Moves the video to time t and waits for that exact frame. Never carries on with the wrong frame:
+ * after a trip to the background the video can stop answering, so it retries, then reloads, then gives up with an error.
+ */
 export async function seek(v, t) {
   t = clamp(t, 0, Math.max(0, v.duration - 0.001));
-  if (Math.abs(v.currentTime - t) < 1e-4 && v.readyState >= 2) return;
-  const done = once(v, 'seeked', 4000).catch(() => {});
-  let shown = null;
-  if (v.requestVideoFrameCallback) shown = new Promise((r) => v.requestVideoFrameCallback(r));
-  v.currentTime = t;
-  await done;
-  if (shown) await Promise.race([shown, wait(24)]); // give the picture a moment to land
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await onScreen();
+    if (Math.abs(v.currentTime - t) < 1e-4 && v.readyState >= 2 && !v.seeking) return;
+    const away = awayCount, done = once(v, 'seeked', 4000).then(() => true, () => false);
+    let shown = null;
+    if (v.requestVideoFrameCallback) shown = new Promise((r) => v.requestVideoFrameCallback(r));
+    v.currentTime = t;
+    const ok = await done;
+    if (ok && away === awayCount && !v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - t) < 0.01) {
+      if (shown) await Promise.race([shown, wait(24)]); // give the picture a moment to land
+      return;
+    }
+    if (attempt === 1) { // the video has gone quiet: reload it and try again
+      await onScreen();
+      try { const ready = once(v, 'loadeddata', 6000); v.load(); await ready; } catch { /* try once more anyway */ }
+    }
+  }
+  throw new Error('The video stopped responding. Open it again to finish the analysis.');
 }
 
 /** Frames a second, measured from the video itself by playing a little of it slowly. */
@@ -124,12 +148,21 @@ const brightness = (canvas, small) => {
   return s / (d.length / 4);
 };
 
-function reader(clip) {
+function reader(clip, model = 'full') {
   const v = clip.video, scale = Math.min(1, 900 / Math.max(clip.width, clip.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(clip.width * scale); canvas.height = Math.round(clip.height * scale);
   const ctx = canvas.getContext('2d', { willReadFrequently: false });
-  const look = async (t) => { await seek(v, t); ctx.drawImage(v, 0, 0, canvas.width, canvas.height); return detect(canvas, canvas.width, canvas.height); };
+  let seen = awayCount;
+  const look = async (t) => {
+    await seek(v, t);
+    // Back from the background: the graphics chip may have dropped the tracker, so start a fresh one.
+    if (seen !== awayCount) { seen = awayCount; await onScreen(); await restartPose(model); await seek(v, t); }
+    ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+    try { return detect(canvas, canvas.width, canvas.height, model); } catch {
+      await restartPose(model); return detect(canvas, canvas.width, canvas.height, model);
+    }
+  };
   return { canvas, look, width: canvas.width / canvas.height };
 }
 
@@ -165,12 +198,12 @@ export async function scanClip(blob, { range, step = () => {}, stopped = () => f
 }
 
 /** Reads a clip and returns the analysis, plus a still for each position. `step(fraction, text, canvas, pose)` reports progress. */
-export async function analyzeClip(blob, { view, hand, heightIn, range, scan, stick = null, step = () => {}, stopped = () => false }) {
+export async function analyzeClip(blob, { view, hand, heightIn, range, scan, stick = null, model = 'full', step = () => {}, stopped = () => false }) {
   step(0, 'Opening the video');
   const clip = await openClip(blob), v = clip.video;
   try {
-    await startPose();
-    const { canvas, look, width } = reader(clip);
+    await startPose('GPU', model);
+    const { canvas, look, width } = reader(clip, model);
     const stop = () => { if (stopped()) throw Object.assign(new Error('Stopped'), { stopped: true }); };
     const a = clamp(range?.[0] ?? 0, 0, clip.duration), b = clamp(range?.[1] ?? clip.duration, a, clip.duration);
 
@@ -190,10 +223,10 @@ export async function analyzeClip(blob, { view, hand, heightIn, range, scan, sti
       return { ...r, width, fps, duration: clip.duration };
     }
 
-    // Second pass: every frame through the downswing, fewer where little happens.
-    const s = Math.max(a, win.start), e = Math.min(b, win.end), times = [];
-    const coreGap = Math.max(1, Math.ceil(((win.coreEnd - win.coreStart) * fps) / 190));
-    const restGap = Math.max(1, Math.ceil(((e - s - (win.coreEnd - win.coreStart)) * fps) / 150));
+    // Second pass: every frame through the downswing. Elsewhere, every frame at high accuracy, fewer at standard.
+    const s = Math.max(a, win.start), e = Math.min(b, win.end), times = [], high = model === 'heavy';
+    const coreGap = Math.max(1, Math.ceil(((win.coreEnd - win.coreStart) * fps) / (high ? 480 : 190)));
+    const restGap = Math.max(1, Math.ceil(((e - s - (win.coreEnd - win.coreStart)) * fps) / (high ? 600 : 150)));
     for (let k = Math.ceil(s * fps); (k + 0.5) / fps < e;) {
       const t = (k + 0.5) / fps; times.push(t);
       k += t > win.coreStart && t < win.coreEnd ? coreGap : restGap;
@@ -299,16 +332,58 @@ export class Camera {
 }
 
 // Short tones, because the screen is hard to see from the ball.
-let audio;
-export function unlockSound() { try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch { /* silent */ } }
-export function tone(...notes) {
-  if (!audio) return;
+//
+// Two ways to play them. Web Audio is the quick one, but on iPhone it can go silent after the app has been in
+// the background. So there's a second player too: a plain audio element, which keeps working once it has been
+// started by a tap. Whichever is healthy plays.
+let audio, player, stale = false; // stale: back from the background, Web Audio can't be trusted until a tap rebuilds it
+const RATE = 22050;
+function wav(notes) {
+  const step = 0.16, n = Math.round(RATE * step * notes.length), pcm = new Int16Array(n);
   notes.forEach((hz, i) => {
-    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.16;
-    o.frequency.value = hz; o.connect(g).connect(audio.destination);
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.35, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
-    o.start(t); o.stop(t + 0.16);
+    for (let k = 0; k < RATE * step; k++) {
+      const t = k / RATE, env = Math.min(1, t / 0.01) * Math.exp(-t / 0.045);
+      pcm[Math.round(i * RATE * step) + k] = Math.round(Math.sin(2 * Math.PI * hz * t) * env * 0.4 * 32767);
+    }
   });
+  const head = new DataView(new ArrayBuffer(44)), str = (o, x) => [...x].forEach((c, i) => head.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); head.setUint32(4, 36 + pcm.byteLength, true); str(8, 'WAVEfmt '); head.setUint32(16, 16, true); head.setUint16(20, 1, true); head.setUint16(22, 1, true);
+  head.setUint32(24, RATE, true); head.setUint32(28, RATE * 2, true); head.setUint16(32, 2, true); head.setUint16(34, 16, true); str(36, 'data'); head.setUint32(40, pcm.byteLength, true);
+  return URL.createObjectURL(new Blob([head, pcm], { type: 'audio/wav' }));
+}
+const clips = new Map();
+const clipFor = (notes) => { const k = notes.join(','); if (!clips.has(k)) clips.set(k, wav(notes)); return clips.get(k); };
+
+/** Call from a tap. Starts both players, which iPhones only allow in response to a touch. */
+export function unlockSound() {
+  try {
+    if (stale && audio) { audio.close?.().catch?.(() => {}); audio = null; }
+    if (!audio || audio.state === 'closed') audio = new (window.AudioContext || window.webkitAudioContext)();
+    audio.resume(); stale = false;
+  } catch { /* Web Audio not available */ }
+  try {
+    player ||= Object.assign(document.createElement('audio'), { preload: 'auto' });
+    if (!player.dataset.ready) { player.src = clipFor([440]); player.muted = true; player.play().then(() => { player.pause(); player.muted = false; player.dataset.ready = '1'; }).catch(() => {}); }
+  } catch { /* no audio element either */ }
+}
+// Back from the background: wake Web Audio if it went to sleep. If it won't wake, the audio element takes over.
+document.addEventListener?.('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' || !audio) return;
+  stale = true; audio.resume?.().catch(() => {});
+});
+export function tone(...notes) {
+  if (audio && audio.state === 'running' && !(stale && player?.dataset.ready)) {
+    try {
+      notes.forEach((hz, i) => {
+        const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.16;
+        o.frequency.value = hz; o.connect(g).connect(audio.destination);
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.35, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+        o.start(t); o.stop(t + 0.16);
+      });
+      return;
+    } catch { /* fall through to the other player */ }
+  }
+  if (player?.dataset.ready) { try { player.src = clipFor(notes); player.currentTime = 0; player.play().catch(() => {}); } catch { /* silent */ } }
 }
 
 // ───────────── phone check ─────────────

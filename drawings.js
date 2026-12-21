@@ -80,8 +80,10 @@ const SPECS = {
     return arrow(h, add(h, X(0.42))) + `<circle class="move" cx="${f(J(T.finish, 'toT')[0])}" cy="${f(J(T.finish, 'toT')[1] + 0.01)}" r="0.035" stroke-width="0.02"/>`;
   } },
   chair: { view: 'dtl', poses: [{ t: T.address }, { t: T.top }], draw: ({ J, X }) => {
-    const bx = Math.min(J(0, 'hipT')[0] * Math.sign(X(1)), J(0, 'hipL')[0] * Math.sign(X(1))) * Math.sign(X(1)) - X(0.06), back = bx - X(0.4), seat = -0.5;
-    return line([bx, seat], [back, seat], 'prop', 0.04) + line([bx, seat], [bx, 0], 'prop', 0.03) + line([back, -1.0], [back, 0], 'prop', 0.03);
+    // The top of the backrest touches your backside; the seat faces away from you.
+    const k = Math.sign(X(1)), rear = Math.min(...['hipT', 'hipL'].map((j) => J(0, j)[0] * k)) * k, hip = J(0, 'hipT')[1];
+    const back = rear - X(0.09), front = back - X(0.42), seat = -0.46;
+    return line([back, hip + 0.02], [back, 0], 'prop', 0.04) + line([back, seat], [front, seat], 'prop', 0.04) + line([front, seat], [front, 0], 'prop', 0.03);
   } },
   hinge: { view: 'dtl', poses: [{ t: T.address, club: false }], draw: ({ J, X }) => {
     const h = J(0, 'head'), hip = between(J(0, 'hipL'), J(0, 'hipT'), 0.5);
