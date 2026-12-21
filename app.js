@@ -10,7 +10,7 @@ import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
 
-const VERSION = '1.22';
+const VERSION = '1.23';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -779,11 +779,13 @@ const SCREENS = {
     });
     const x = canvas.getContext('2d');
     function paint() {
+      // While playing, step through the positions: each one's misses come up as the video reaches it, until the next.
+      if (playing) { const sec = sectionAt(i); if (sec !== pos) enter(sec); }
       x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, canvas.width, canvas.height); x.scale(canvas.height, canvas.height);
       // Path checks (and Hands drop) stay drawn on every frame, not just their own position.
       const PATHS = ['hand-path', 'plane'], stOf = (r) => (r.level === 'low' ? 'unsure' : r.status);
       const shown = s.results.filter((r) => isPicked(r.id)).map((r) => ({ r, c: checkById[r.id] }))
-        .filter(({ c }) => c && (i === s.pos[c.position] || kept.has(c.id) || PATHS.includes(c.draw) || (c.draw === 'pocket' && i > s.pos.top))); // kept checks draw on every frame
+        .filter(({ c }) => c && (i === s.pos[c.position] || (c.position === pos && i >= s.pos[pos] && i < sectionEnd(pos)) || kept.has(c.id) || PATHS.includes(c.draw) || (c.draw === 'pocket' && i > s.pos.top))); // kept checks draw on every frame
       const pathPick = shown.find(({ c }) => PATHS.includes(c.draw)), path = !!pathPick, on = (id) => shown.some(({ c }) => c.id === id);
       const guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club }) : null;
       // The textbook club is held by the model's hands, not yours: it shows the whole ideal position.
@@ -838,8 +840,16 @@ const SCREENS = {
     function refreshStrip() { const old = $('.strip'), n = old.scrollLeft; old.outerHTML = strip(s, pos); $('.strip').scrollLeft = n; wireStrip(); }
     function wireStrip() { $$('.strip button').forEach((b) => { current(b, b.dataset.pos === pos); b.addEventListener('click', () => choose(b.dataset.pos)); }); }
     function choose(p, move = true) {
+      stop(); enter(p);
+      ticks(); if (move) frame(s.pos[p]); else { paint(); offer(); }
+    }
+    // The section a frame belongs to: the last position at or before it.
+    const sectionAt = (k) => E.POSITIONS.reduce((a, q) => (Number.isFinite(s.pos[q]) && s.pos[q] <= k ? q : a), 'address');
+    const sectionEnd = (p) => { const n = E.POSITIONS.slice(E.POSITIONS.indexOf(p) + 1).find((q) => Number.isFinite(s.pos[q])); return n ? s.pos[n] : Infinity; };
+    // Switch to a position's checks without moving the video: used by the strip and by playback as it passes each position.
+    function enter(p) {
       if (p !== pos) manual.clear();
-      pos = p; stop();
+      pos = p;
       $$('.strip button').forEach((b) => current(b, b.dataset.pos === p));
       const b = $(`.strip [data-pos="${p}"]`), st = $('.strip'); st.scrollTo({ left: b.offsetLeft - st.clientWidth / 2 + b.clientWidth / 2, behavior: 'smooth' });
       const rs = s.results.filter((r) => r.position === p);
@@ -858,7 +868,6 @@ const SCREENS = {
         b.closest('li').classList.toggle('picked', now); paint();
         if (now && !['hand-path', 'plane', 'pocket'].includes(checkById[id].draw) && i !== s.pos[checkById[id].position]) frame(s.pos[checkById[id].position]);
       }));
-      ticks(); if (move) frame(s.pos[p]); else { paint(); offer(); }
     }
     function stop() { if (!playing) return; playing = false; cancelAnimationFrame(raf); clip?.video.pause(); $('.go').innerHTML = icon('play'); $('.go').setAttribute('aria-label', 'Play in slow motion'); }
     async function play() {
