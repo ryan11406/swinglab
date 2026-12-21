@@ -84,7 +84,7 @@ export function drawOverlay(ctx, o) {
     label('Spine', lx, sm[1] - 14 * u, COLOR.chalk);
     // Down the line: your hands' path, always. Teal dashed going back, teal solid coming down.
     // A selected path check redraws it below in its result color.
-    if (view !== 'face' && o.track && o.pos && !(o.focus && ['plane', 'hand-path'].includes(o.focus.draw))) {
+    if (view !== 'face' && o.track && o.pos && !o.pathShown && !(o.focus && ['plane', 'hand-path'].includes(o.focus.draw))) {
       const way = (a, b) => o.track.slice(a, b + 1).map((f) => hands(f));
       line(way(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.path, 1.6, [4, 4], 0.9);
       if (o.index > o.pos.top) strong(way(o.pos.top, Math.min(o.index, o.pos.impact)), COLOR.path, 2.4);

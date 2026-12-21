@@ -10,7 +10,7 @@ import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
 
-const VERSION = '1.19';
+const VERSION = '1.20';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -724,7 +724,14 @@ const SCREENS = {
     const canvas = $('.stage canvas'), box = $('.stage .box'), rail = $('.scrub'), prefs = S.settings.read();
     // Off by default: the selected check draws what it needs. The chips add more.
     const layers = { skeleton: false, angles: false, lines: false, club: false, ...prefs.layers2 };
-    let pos = position || 'address', focus = check || null, i = s.pos[pos], clip = null, playing = false, raf, speed = prefs.speed || 4;
+    // Which checks are drawn: the misses at the position you're on, plus any you've tapped on or off (those stick).
+    const manual = new Map(check ? [[check, true]] : []);
+    const isPicked = (id) => {
+      if (manual.has(id)) return manual.get(id);
+      const r = s.results.find((m) => m.id === id);
+      return !!r && r.position === pos && ((r.status !== 'good' && r.level !== 'low') || S.settings.read().focus === id);
+    };
+    let pos = position || 'address', i = s.pos[pos], clip = null, playing = false, raf, speed = prefs.speed || 4;
     const ratio = Math.min(3, devicePixelRatio || 1);
     // Zoom: pinch, drag to look around, double-tap to zoom in or back out. The box (video and overlay together) is
     // scaled; once a gesture settles the overlay is redrawn at the new size so lines stay sharp. Lines grow a little
@@ -760,10 +767,12 @@ const SCREENS = {
     $('.keybox').addEventListener('toggle', (e) => S.settings.write({ keyOpen: e.target.open }));
     const x = canvas.getContext('2d');
     function paint() {
-      const r = focus && s.results.find((m) => m.id === focus), atIt = r && i === s.pos[checkById[focus].position];
       x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, canvas.width, canvas.height); x.scale(canvas.height, canvas.height);
       // Path checks (and Hands drop) stay drawn on every frame, not just their own position.
-      const path = r && ['hand-path', 'plane'].includes(checkById[focus].draw), drop = r && checkById[focus].draw === 'pocket';
+      const PATHS = ['hand-path', 'plane'], stOf = (r) => (r.level === 'low' ? 'unsure' : r.status);
+      const shown = s.results.filter((r) => isPicked(r.id)).map((r) => ({ r, c: checkById[r.id] }))
+        .filter(({ c }) => c && (i === s.pos[c.position] || PATHS.includes(c.draw) || (c.draw === 'pocket' && i > s.pos.top)));
+      const pathPick = shown.find(({ c }) => PATHS.includes(c.draw)), path = !!pathPick, on = (id) => shown.some(({ c }) => c.id === id);
       const guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club }) : null;
       // The textbook club is held by the model's hands, not yours: it shows the whole ideal position.
       if (guide?.club && model) {
@@ -772,18 +781,20 @@ const SCREENS = {
         const onBall = ['address', 'impact'].includes(guide.position) && guide.ball;
         if (t <= TRUE_TIMES.follow) guide.club = { ...guide.club, from: at, to: onBall ? guide.ball : [guide.club.to[0] + dx, guide.club.to[1] + dy] };
       }
-      drawOverlay(x, { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: lineUnit(), perIn, ...layers, guide, model: (layers.club || path) && model ? { back: model.back, down: model.down, t: model.timeOf(i), now: model.at(model.timeOf(i)) } : null, focus: atIt || path || drop ? checkById[focus] : null, status: r?.level === 'low' ? 'unsure' : r?.status });
+      const base = { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: lineUnit(), perIn };
+      drawOverlay(x, { ...base, ...layers, guide, pathShown: path, model: (layers.club || path) && model ? { back: model.back, down: model.down, t: model.timeOf(i), now: model.at(model.timeOf(i)) } : null });
+      for (const { r, c } of shown) drawOverlay(x, { ...base, focus: c, status: stOf(r) }); // each selected check in its result color
       // The key lists only what's drawn on this frame.
       const keys = [], back = i > s.pos.address + 1, down = i > s.pos.top;
       if (guide?.club) keys.push(`<b style="color:#c49bff">Purple club</b>: a textbook ${s.club === 'driver' ? 'driver' : 'mid iron'}, held by the model’s hands (the dashed purple ring), grip at the ring and clubhead at the far end.${guide.note ? ` ${E.POSITION_NAMES[guide.position]}: ${guide.note}.` : ''} SwingLab can’t see your real club.`);
       if (guide?.zone) keys.push(`<b style="color:#8cc8ff">Blue wedge</b>: the plane zone, between your setup shaft line and the line from the ball through your trail shoulder.${guide.ball ? ' Purple dot: the estimated ball.' : ''}`);
       if ((layers.club || path) && model) { const t = model.timeOf(i); if (t > 0.02 && t <= TRUE_TIMES.follow) keys.push(`<b style="color:#c49bff">Purple band</b>: a model swing’s hand path, started from your hands at address and scaled to your size and posture. <b style="color:#c49bff">Dashed purple ring</b>: where the model’s hands are at this point${t > TRUE_TIMES.top ? '' : ' in the backswing'}. Compare it with where your hands are.`); }
       const pathOn = path || (layers.lines && s.view !== 'face');
-      if (pathOn && back) keys.push(`<b style="color:#5fe3d2">Teal dashed curve</b>: your hands’ path going back.${down ? ` <b${path ? ` class="t-${r.level === 'low' ? 'unsure' : r.status}"` : ' style="color:#5fe3d2"'}>Solid line</b>: your hands coming down. Down outside the dashed path is over the top; under it is from the inside.` : ''}`);
-      if (focus === 'd-pocket' && r && i > s.pos.top) keys.push('<b style="color:#c49bff">Purple fan</b> (drop zone): the directions your hands travel from the top in a good “drop your hands to your trail pocket” move. It feels like straight down to your pocket, but your body’s turn carries your hands a little toward the ball, so the zone leans that way. The line and ring in the check’s color show where your hands actually went.');
-      if (focus === 'd-takehands' && atIt && s.view !== 'face') keys.push('<b style="color:#c49bff">Purple shaded band</b>: where your hands should be at the takeaway: the target range, measured from where they were at address. The ring marks where they are now.');
+      if (pathOn && back) keys.push(`<b style="color:#5fe3d2">Teal dashed curve</b>: your hands’ path going back.${down ? ` <b${path ? ` class="t-${stOf(pathPick.r)}"` : ' style="color:#5fe3d2"'}>Solid line</b>: your hands coming down. Down outside the dashed path is over the top; under it is from the inside.` : ''}`);
+      if (on('d-pocket') && i > s.pos.top) keys.push('<b style="color:#c49bff">Purple fan</b> (drop zone): the directions your hands travel from the top in a good “drop your hands to your trail pocket” move. It feels like straight down to your pocket, but your body’s turn carries your hands a little toward the ball, so the zone leans that way. The line and ring in the check’s color show where your hands actually went.');
+      if (on('d-takehands') && i === s.pos.takeaway && s.view !== 'face') keys.push('<b style="color:#c49bff">Purple shaded band</b>: where your hands should be at the takeaway: the target range, measured from where they were at address. The ring marks where they are now.');
       if (layers.lines) keys.push(`<b style="color:#ff8fc7">Pink line</b>: where your hips were at address. <b>White line</b>: your spine${s.view !== 'face' && i !== s.pos.address ? ', dashed at address and solid now' : ''}.`);
-      if (r && (atIt || path || (drop && i > s.pos.top))) { const st = r.level === 'low' ? 'unsure' : r.status, name = { good: 'Green', work: 'Amber', issue: 'Red', unsure: 'Grey' }[st]; keys.push(`<b class="t-${st}">${name}</b>: ${checkById[focus].label}, the check you’ve selected (${STATUS[st].toLowerCase()}).`); }
+      if (shown.length) keys.push(`Selected checks, each in its result color: ${shown.map(({ r, c }) => `<b class="t-${stOf(r)}">${c.label}</b> (${STATUS[stOf(r)].toLowerCase()})`).join(', ')}.`);
       $('#guide').innerHTML = keys.map((k) => `<span style="display:block;margin-top:4px">${k}</span>`).join('');
       const key = E.POSITIONS.find((p) => s.pos[p] === i);
       $('.stage .now').textContent = key ? E.POSITION_NAMES[key] : '';
@@ -809,19 +820,18 @@ const SCREENS = {
     }
     const ticks = () => $$('.scrub i').forEach((k) => { k.style.left = `${at(s.pos[k.dataset.p])}%`; k.classList.toggle('on', k.dataset.p === pos); });
     function refreshStrip() { const old = $('.strip'), n = old.scrollLeft; old.outerHTML = strip(s, pos); $('.strip').scrollLeft = n; wireStrip(); }
-    function wireStrip() { $$('.strip button').forEach((b) => { current(b, b.dataset.pos === pos); b.addEventListener('click', () => { focus = null; choose(b.dataset.pos); }); }); }
+    function wireStrip() { $$('.strip button').forEach((b) => { current(b, b.dataset.pos === pos); b.addEventListener('click', () => choose(b.dataset.pos)); }); }
     function choose(p, move = true) {
       pos = p; stop();
       $$('.strip button').forEach((b) => current(b, b.dataset.pos === p));
       const b = $(`.strip [data-pos="${p}"]`), st = $('.strip'); st.scrollTo({ left: b.offsetLeft - st.clientWidth / 2 + b.clientWidth / 2, behavior: 'smooth' });
       const rs = s.results.filter((r) => r.position === p);
-      const mine = S.settings.read().focus;
-      if (!focus || checkById[focus]?.position !== p) focus = (mine && rs.find((r) => r.id === mine)) ? mine : (rs.find((r) => r.status !== 'good' && r.level !== 'low') || rs[0])?.id || null;
+
       // On the timeline, tapping a check shows it on the video; "Details" opens its explanation and drills.
-      $('#checks').innerHTML = rs.length ? `<p class="mute small" style="margin-top:14px">Tap a check to show it on the video.</p><ul class="rows">${rs.map((r) => { const c = checkFor(r.id, s.club), low = r.level === 'low'; return `<li class="${r.id === focus ? 'picked' : ''}"><button class="check" data-pick="${r.id}">${mark(low ? 'unsure' : r.status)}<h3>${c.label}</h3><span class="v t-${low ? 'unsure' : r.status}">${formatValue(c, r.value)}</span><span class="d">${low ? 'Too uncertain to judge.' : r.status === 'good' ? c.good : verdict(c, r)}</span><span class="d">${confidence(r.level)}. Target ${formatRange(c)}</span></button><button class="text more" data-check="${r.id}">Details</button></li>`; }).join('')}</ul>` : '<p class="mute">The joints needed here weren’t clear enough to measure.</p>';
+      $('#checks').innerHTML = rs.length ? `<p class="mute small" style="margin-top:14px">Misses are shown on the video. Tap any check to show or hide it.</p><ul class="rows">${rs.map((r) => { const c = checkFor(r.id, s.club), low = r.level === 'low'; return `<li class="${isPicked(r.id) ? 'picked' : ''}"><button class="check" data-pick="${r.id}">${mark(low ? 'unsure' : r.status)}<h3>${c.label}</h3><span class="v t-${low ? 'unsure' : r.status}">${formatValue(c, r.value)}</span><span class="d">${low ? 'Too uncertain to judge.' : r.status === 'good' ? c.good : verdict(c, r)}</span><span class="d">${confidence(r.level)}. Target ${formatRange(c)}</span></button><button class="text more" data-check="${r.id}">Details</button></li>`; }).join('')}</ul>` : '<p class="mute">The joints needed here weren’t clear enough to measure.</p>';
       $$('#checks [data-pick]').forEach((b) => b.addEventListener('click', () => {
-        focus = b.dataset.pick; $$('#checks li').forEach((li) => li.classList.toggle('picked', li.contains(b))); paint();
-        if (!['hand-path', 'plane', 'pocket'].includes(checkById[focus].draw) && i !== s.pos[checkById[focus].position]) frame(s.pos[checkById[focus].position]);
+        const id = b.dataset.pick, now = !isPicked(id); manual.set(id, now); b.closest('li').classList.toggle('picked', now); paint();
+        if (now && !['hand-path', 'plane', 'pocket'].includes(checkById[id].draw) && i !== s.pos[checkById[id].position]) frame(s.pos[checkById[id].position]);
       }));
       ticks(); if (move) frame(s.pos[p]); else { paint(); offer(); }
     }
@@ -830,7 +840,7 @@ const SCREENS = {
       if (!clip) return toast('The video is still opening');
       const a = s.pos.address, z = s.pos.finish;
       if (i < a - 2 || i >= z) { i = a; await M.seek(clip.video, track[a].t); }
-      playing = true; if (!(focus && ['hand-path', 'plane', 'pocket'].includes(checkById[focus]?.draw))) focus = null; $('#fix').innerHTML = ''; $('.go').innerHTML = icon('pause'); $('.go').setAttribute('aria-label', 'Pause');
+      playing = true; $('#fix').innerHTML = ''; $('.go').innerHTML = icon('pause'); $('.go').setAttribute('aria-label', 'Pause');
       clip.video.playbackRate = E.clamp(s.timing.slow / speed, 0.07, 8);
       try { await clip.video.play(); } catch { return stop(); }
       const tick = () => { if (!playing) return; i = nearest(clip.video.currentTime); paint(); if (clip.video.currentTime >= track[z].t || clip.video.ended) { stop(); frame(z); return; } raf = requestAnimationFrame(tick); };
