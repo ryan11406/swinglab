@@ -124,3 +124,30 @@ select, input[type="number"] { font: inherit; font-weight: 600; color: var(--cha
 #toast { position: fixed; left: 50%; bottom: calc(var(--bottom) + 84px); transform: translate(-50%, 20px); background: var(--chalk); color: #10211f; font-weight: 650; font-size: 15px; border-radius: 14px; padding: 12px 18px; opacity: 0; pointer-events: none; transition: all 0.25s; z-index: 30; width: max-content; max-width: calc(100vw - 40px); text-align: center; } #toast.on { opacity: 1; transform: translate(-50%, 0); }
 @media (min-width: 560px) { main:not(.full), #sheet .panel { max-width: 560px; margin-inline: auto; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* alignment stick on the live camera */
+.cam .stickview { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.cam .stickchip { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--bottom) + 128px); min-height: 44px; padding: 0 18px; border-radius: 22px; background: #000a; color: #fff; font-weight: 650; border: 1px solid #fff6; z-index: 6; }
+.cam .stickchip.on { background: var(--sky); color: #10211f; border-color: var(--sky); }
+.cam .taplayer { position: absolute; inset: 0; z-index: 5; cursor: crosshair; }
+
+/* drill pictures */
+.drillpic { display: block; width: 100%; max-height: 200px; margin: 8px 0 4px; background: var(--deep); border-radius: 14px; }
+.drillpic .fig.ghost { opacity: 0.28; }
+.drillpic .prop { fill: none; stroke: var(--sky); stroke-linecap: round; } .drillpic .prop.thin { stroke-width: 0.012; opacity: 0.6; }
+.drillpic .prop.fill { fill: var(--sky); stroke: none; } .drillpic .prop.soft { opacity: 0.35; }
+.drillpic .prop.dash { stroke-dasharray: 0.04 0.03; opacity: 0.85; }
+.drillpic .move { fill: none; stroke: var(--work); stroke-linecap: round; stroke-linejoin: round; }
+.drillpic .ball { fill: #fff; } .drillpic .ball.faint { opacity: 0.35; }
+.drillpic .towel { stroke: #f1f4ea; opacity: 0.55; stroke-linecap: round; fill: none; }
+.drillpic .foot { fill: var(--chalk); opacity: 0.8; }
+
+/* trends list */
+.tgroup { margin: 22px 0 2px; font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--mute); }
+.trows { list-style: none; margin: 0; padding: 0; }
+.trow { display: grid; grid-template-columns: 1fr 92px 76px; gap: 10px; align-items: center; width: 100%; min-height: 56px; padding: 8px 0; text-align: left; border-bottom: 1px solid var(--line); }
+.trow strong { display: block; font-weight: 650; } .trow small { color: var(--mute); font-size: 12px; }
+.trow .v { text-align: right; font-weight: 750; } .trow[aria-expanded="true"] { border-bottom-color: transparent; }
+.trow[aria-expanded="true"] strong { color: var(--sky); }
+.spark { width: 92px; height: 30px; display: block; } .spark .band { fill: var(--good); opacity: 0.16; }
+.tchart { padding: 4px 0 14px; border-bottom: 1px solid var(--line); }

@@ -6,8 +6,9 @@ import * as Pose from './pose.js';
 import * as M from './media.js';
 import * as S from './store.js';
 import * as T from './trends.js';
+import { drillSVG } from './drawings.js';
 
-const VERSION = '1.1.4';
+const VERSION = '1.2';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -103,10 +104,11 @@ function openCheck(id) {
     <p class="big t-${low ? 'unsure' : r.status}" style="margin-top:18px">${formatValue(c, r.value)}</p>
     <p class="mute" style="margin-top:6px">${direction(c, r.value) ? `${direction(c, r.value)[0].toUpperCase() + direction(c, r.value).slice(1)}. ` : ''}Target: ${formatRange(c)}</p>
     ${gauge(c, r)}
-    ${c.aim ? rails(swingNow) : ''}
+    ${c.aim ? `${rails(swingNow)}<p class="mute small">${swingNow.stick ? 'Measured against your alignment stick.' : 'Measured against the camera’s line. Mark your alignment stick for a truer line.'}</p>
+      <button class="text" id="stk" style="margin-top:4px">${swingNow.stick ? 'Change the alignment stick' : 'Mark your alignment stick'}</button>` : ''}
     <h3 style="margin-top:20px;display:flex;gap:8px;align-items:center">${mark(low ? 'unsure' : r.status)}${low ? 'Too uncertain to judge' : STATUS[r.status]}</h3>
     <p style="margin-top:6px">${low ? `The reading points to this: ${verdict(c, r)[0].toLowerCase() + verdict(c, r).slice(1)} But it isn’t reliable enough to act on.` : verdict(c, r)}</p>
-    ${ds.length ? `<h2>How to fix it</h2>${ds.map((d) => `<div class="drill"><h3>${d.name}</h3><p class="mute">${d.how}</p></div>`).join('')}` : ''}
+    ${ds.length ? `<h2>How to fix it</h2>${ds.map((d) => `<div class="drill"><h3>${d.name}</h3>${drillSVG(d.key, swingNow.hand)}<p class="mute">${d.how}</p></div>`).join('')}` : ''}
     <h2>About this number</h2>
     <p class="mute">${c.about}</p>
     <p style="margin-top:12px">${confidence(r.level)}</p>
@@ -114,6 +116,7 @@ function openCheck(id) {
     <p class="mute small" style="margin-top:8px">${c.source === 'tour' ? 'The target comes from published tour-player data, widened to allow for camera error.' : 'The target is a common coaching guideline, not measured tour data.'}</p>
     ${here.name === 'timeline' ? '' : `<button class="second" style="margin-top:20px" id="see">${icon('film')}See it on the video</button>`}`);
   $('#see', sheet)?.addEventListener('click', () => go('timeline', { id: swingNow.id, position: c.position, check: id }));
+  $('#stk', sheet)?.addEventListener('click', () => { closeSheet?.(); go('stick', { id: swingNow.id }); });
 }
 function why(c, r) {
   const out = [];
@@ -266,7 +269,9 @@ const SCREENS = {
     app.className = 'full';
     app.innerHTML = `<div class="cam"><video playsinline muted></video><div class="guide">${guide(view, hand)}</div>
       <div class="headline">${session ? '<button id="end" aria-label="End the session" style="font-weight:700;padding:0 10px">Done</button>' : `<button data-back aria-label="Close camera">${icon('close')}</button>`}<p class="say" role="status">Starting the camera</p><button id="flip" aria-label="Switch camera">${icon('flip')}</button></div>
+      ${view === 'dtl' ? '<canvas class="stickview" aria-hidden="true"></canvas><button id="stk" class="stickchip" aria-pressed="false">Stick: off</button>' : ''}
       <div class="foot"><span id="rate"></span><button class="rec" aria-label="Record by hand" disabled><i></i></button><span id="tally">${session ? 'Hands-free session' : 'Auto-detect is on'}</span></div></div>`;
+    let liveStick = null, marking = false; // an alignment stick, marked on the live picture
     const box = $('.cam'), video = $('video', box), say = $('.say'), rec = $('.rec'), cam = new M.Camera(video);
     let on = true, manual = false, facing = 'environment', lock, raf;
     const tell = (a, b = '') => { const html = `${a}${b ? `<small>${b}</small>` : ''}`; if (say.dataset.t !== html) { say.dataset.t = html; say.innerHTML = html; } };
@@ -294,7 +299,7 @@ const SCREENS = {
       paused = true; rec.disabled = true; box.className = 'cam live-settle';
       tell(`Analyzing swing ${kept.length + skipped + 1}`, 'Set up your next ball');
       try {
-        const res = await M.analyzeClip(blob, { view, hand, heightIn: prefs.heightIn, stopped: () => !on, step: (f) => { if (on) tell(`Analyzing swing ${kept.length + skipped + 1}`, `${Math.round(f * 100)}% · set up your next ball`); } });
+        const res = await M.analyzeClip(blob, { view, hand, heightIn: prefs.heightIn, stick: liveStick, stopped: () => !on, step: (f) => { if (on) tell(`Analyzing swing ${kept.length + skipped + 1}`, `${Math.round(f * 100)}% · set up your next ball`); } });
         if (!on) return;
         if (res.ok) {
           const swing = makeSwing(res, { view, source: 'live', prefs, batch });
@@ -306,7 +311,40 @@ const SCREENS = {
       if (!on) return;
       watch?.reset(); state = ''; cam.roll(); rec.disabled = false; paused = false;
     };
-    const finish = (blob) => (session ? another(blob) : go('working', { view, file: blob, source: 'live' }, { keep: false }));
+    const finish = (blob) => (session ? another(blob) : go('working', { view, file: blob, source: 'live', stick: liveStick }, { keep: false }));
+
+    // Alignment stick: turn on, tap its near and far ends on the picture, and every swing is measured against it.
+    const sv = $('.stickview'), chip = $('#stk');
+    const fit = () => { // the video fills the screen and is cropped to fit, so map between screen and picture
+      const W = video.clientWidth, H = video.clientHeight, vw = video.videoWidth || 1, vh = video.videoHeight || 1, sc = Math.max(W / vw, H / vh);
+      return { W, H, vh, sc, ox: (W - vw * sc) / 2, oy: (H - vh * sc) / 2, flip: video.classList.contains('flip') };
+    };
+    const toScreen = ([x, y]) => { const m = fit(), sx = m.ox + x * m.vh * m.sc; return [m.flip ? m.W - sx : sx, m.oy + y * m.vh * m.sc]; };
+    const paintStick = (pts = liveStick ? [liveStick.a, liveStick.b] : []) => {
+      if (!sv) return;
+      const d = devicePixelRatio || 1, m = fit(); sv.width = m.W * d; sv.height = m.H * d;
+      const g = sv.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, m.W, m.H);
+      if (pts.length === 2) { g.strokeStyle = '#8cc8ff'; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.moveTo(...toScreen(pts[0])); g.lineTo(...toScreen(pts[1])); g.stroke(); }
+      for (const q of pts) { g.fillStyle = '#8cc8ff'; g.beginPath(); g.arc(...toScreen(q), 9, 0, 7); g.fill(); }
+    };
+    const setChip = () => { chip.textContent = liveStick ? 'Stick: on' : 'Stick: off'; chip.setAttribute('aria-pressed', !!liveStick); chip.classList.toggle('on', !!liveStick); };
+    chip?.addEventListener('click', () => {
+      if (marking) return;
+      if (liveStick) { liveStick = null; setChip(); paintStick(); toast('Alignment measured against the camera’s line'); return; }
+      marking = true; const pts = [], layer = document.createElement('div'); layer.className = 'taplayer'; box.append(layer);
+      tell('Tap the near end of your stick', 'The end closest to the camera'); chip.textContent = 'Cancel';
+      const done = (ok) => { marking = false; layer.remove(); state = ''; setChip(); paintStick(); if (ok) toast('Stick marked. Swing when ready'); };
+      chip.onclick = () => { if (marking) { done(false); chip.onclick = null; } };
+      layer.addEventListener('pointerdown', (e) => {
+        const m = fit(), r = video.getBoundingClientRect(), sx0 = e.clientX - r.left, sx = m.flip ? m.W - sx0 : sx0;
+        pts.push([(sx - m.ox) / m.sc / m.vh, (e.clientY - r.top - m.oy) / m.sc / m.vh]); paintStick(pts);
+        if (pts.length === 1) return tell('Now tap the far end', 'Further down the line, higher in the picture');
+        const cand = { a: pts[0], b: pts[1] };
+        if (Number.isFinite(E.stickAim(cand, { width: m.W ? (video.videoWidth / video.videoHeight) : 9 / 16, hand }))) { liveStick = cand; chip.onclick = null; done(true); }
+        else { pts.length = 0; paintStick(pts); tell('That didn’t run away from the camera', 'Tap the near end low in the picture, then the far end'); }
+      });
+    });
+    addEventListener('resize', () => paintStick());
     $('#end')?.addEventListener('click', () => { const ids = kept.length; leave(); leave = null; if (ids) go('session', { batch }, { keep: false }); else back(); });
     $('#flip').addEventListener('click', async () => { facing = facing === 'user' ? 'environment' : 'user'; await start(); });
     rec.addEventListener('click', async () => {
@@ -321,7 +359,7 @@ const SCREENS = {
     const loop = async (now) => {
       if (!on) return;
       raf = requestAnimationFrame(loop);
-      if (manual || paused || video.readyState < 2 || now - last < Math.max(45, busy * 1.6)) return; // leave the phone room to record smoothly
+      if (manual || paused || marking || video.readyState < 2 || now - last < Math.max(45, busy * 1.6)) return; // leave the phone room to record smoothly
       last = now;
       const k = 480 / Math.max(video.videoWidth, video.videoHeight); small.width = video.videoWidth * k; small.height = video.videoHeight * k;
       small.getContext('2d').drawImage(video, 0, 0, small.width, small.height);
@@ -341,14 +379,14 @@ const SCREENS = {
   },
 
   async working(arg, live) {
-    const { view, file, range, source, scan } = arg, prefs = S.settings.read();
+    const { view, file, range, source, scan, stick = null } = arg, prefs = S.settings.read();
     app.className = 'full';
     app.innerHTML = `<div class="working"><canvas></canvas><div class="low"><h2 style="margin:0" id="what">Opening the video</h2><div class="meter"><i></i></div><p class="mute small">${sound.on() ? 'Keep SwingLab open. It’ll chime when it’s done.' : 'Keep SwingLab open until it’s done.'}</p><button class="text" data-go="source" data-arg='${JSON.stringify({ view })}'>Cancel</button></div></div>`;
     leave = keepAwake();
     const out = $('.working canvas'), x = out.getContext('2d'); let n = 0;
     let result;
     try {
-      result = await M.analyzeClip(file, { view, hand: prefs.hand, heightIn: prefs.heightIn, range, scan, stopped: () => !live(), step: (f, text, frame, p) => {
+      result = await M.analyzeClip(file, { view, hand: prefs.hand, heightIn: prefs.heightIn, range, scan, stick, stopped: () => !live(), step: (f, text, frame, p) => {
         if (!live()) return;
         $('#what').textContent = text; $('.meter i').style.width = `${f * 100}%`;
         if (!frame || n++ % 2) return;
@@ -459,6 +497,7 @@ const SCREENS = {
       ${top ? `<h2>Came up most</h2><button class="next" data-go="results" data-arg='${JSON.stringify({ id: swings.find((s) => s.priorities[0] === top.id).id })}'><strong>${checkById[top.id].label} ${IN[checkById[top.id].position]}</strong><strong>${top.n} of ${swings.length}</strong><span class="p">The top thing to work on in ${top.n === 1 ? 'one swing' : `${top.n} swings`}.</span></button>` : '<h2>Nothing stood out</h2><p class="mute">No swing had a confident reading outside its target.</p>'}
       ${sum.tempo ? `<h2>Tempo</h2><p><strong style="font-size:22px">${sum.tempo.median.toFixed(1)} to 1</strong> <span class="mute">typical${Number.isFinite(sum.tempo.spread) ? `, varies by ${sum.tempo.spread.toFixed(1)}` : ''}</span></p>` : ''}
       ${rows.length ? `<h2>Across the session</h2><p class="mute small">The typical value, and how much it changed from swing to swing (the middle half of your swings).</p><table style="margin-top:8px"><thead><tr><th>Check</th><th>Typical</th><th>Varies</th></tr></thead><tbody>${rows.map((c) => `<tr><td>${c.check.label}<small>${E.POSITION_NAMES[c.check.position]}, target ${formatRange(c.check)}</small></td><td class="t-${T.offTarget(c.check, c.median) ? (T.offTarget(c.check, c.median) > c.check.margin ? 'issue' : 'work') : 'good'}">${formatValue(c.check, c.median)}</td><td class="mute">${Number.isFinite(c.spread) ? (c.check.aim ? `${Math.round(c.spread)}°` : formatValue({ ...c.check, aim: false, signed: false }, c.spread).replace(/^[+−]/, '')) : '–'}</td></tr>`).join('')}</tbody></table>` : ''}
+      ${swings.some((q) => q.view === 'dtl') ? `<h2>Alignment</h2><p class="mute small">${swings.some((q) => q.stick) ? 'An alignment stick is marked for this session.' : 'Had a stick down? Mark it once and every swing’s alignment is measured against it.'}</p><div class="stack" style="margin-top:10px"><button class="second" data-go="stick" data-arg='${JSON.stringify({ id: swings.find((q) => q.view === 'dtl').id, all: true })}'>${swings.some((q) => q.stick) ? 'Change the alignment stick' : 'Mark your alignment stick'}</button></div>` : ''}
       <h2>Swings</h2>${swingRows(swings)}
       <div class="stack"><button class="second" data-go="trends" data-arg='${JSON.stringify({ view: swings[0].view })}'>See your trends</button></div>`;
   },
@@ -493,7 +532,8 @@ const SCREENS = {
     : '<p class="lede">Every reading we could trust is inside its range. Check each position for the details, or film the other angle.</p>'}
       <h2>Position by position</h2>${strip(s)}
       <div class="stack" style="margin-top:12px"><button class="main" data-go="timeline" data-arg='${JSON.stringify({ id })}'>Open the timeline</button><button class="second" data-go="${s.source === 'live' ? 'live' : 'source'}" data-arg='${JSON.stringify({ view: s.view })}'>${s.source === 'live' ? 'Film another swing' : 'Analyze another swing'}</button></div>
-      ${s.results.some((r) => checkById[r.id]?.aim) ? `<h2>Alignment</h2>${rails(s)}<p class="mute small">Feet, hips and shoulders against your aim line, seen from above. Parallel is the goal, like train tracks. Tap a line in Address for details.</p>` : ''}
+      ${s.view === 'dtl' ? `<h2>Alignment</h2>${rails(s)}<p class="mute small">Feet, hips and shoulders seen from above, against ${s.stick ? 'your alignment stick' : 'the camera’s line'}. Parallel is the goal, like train tracks.</p>
+        <div class="stack" style="margin-top:10px"><button class="second" data-go="stick" data-arg='${JSON.stringify({ id: s.id })}'>${s.stick ? 'Change the alignment stick' : 'Mark your alignment stick'}</button></div>` : ''}
       <h2>Tempo</h2><p><strong style="font-size:24px">${t.ratio.toFixed(1)} to 1</strong></p>${t.level !== 'low' ? `<p class="small" style="margin-top:4px">Backswing ${t.back.toFixed(2)} s · Downswing ${t.down.toFixed(2)} s</p>` : ''}<p class="mute">Backswing time against downswing time. Most tour players fall between about 2.7 and 5.1 to 1, so use this to check you’re consistent, not to chase a number.</p><p class="mute small" style="margin-top:6px">${confidence(t.level)}${t.level === 'low' ? '. Slo-mo clips can change speed partway through, which shifts this.' : ''}</p>
       ${t.handMph ? `<h2>Hand speed</h2><p><strong style="font-size:24px">${Math.round(t.handMph)} mph</strong></p><p class="mute">The fastest your hands moved on the way down. It’s your hands, not the clubhead, which moves several times faster. Use it to compare your own swings.</p>` : ''}
       ${notes.length ? `<h2>About this video</h2>${notes.map((p) => `<div class="note">${mark('work')}<div><strong>${p.title}</strong><span>${p.text}</span></div></div>`).join('')}` : ''}
@@ -546,7 +586,7 @@ const SCREENS = {
       box2.innerHTML = can ? `<div class="fix"><span>Move ${E.POSITION_NAMES[pos].toLowerCase()} to this frame?</span><button>Set as ${E.POSITION_NAMES[pos].toLowerCase()}</button></div>` : '';
       $('button', box2)?.addEventListener('click', async () => {
         s.pos = can; s.corrected = { ...s.corrected, [pos]: true };
-        Object.assign(s, E.measure(track, s.pos, { view: s.view, hand: s.hand, heightIn: s.heightIn, realFps: s.realFps, quality: s.problems, corrected: s.corrected, timing: s.timing }));
+        Object.assign(s, remeasure(s, track));
         if (clip) s.thumbs = { ...s.thumbs, [pos]: await M.still(clip.video, track[i].t) };
         await S.saveSwing(s); refreshStrip(); ticks(); choose(pos, false); toast(`${E.POSITION_NAMES[pos]} moved. Numbers updated.`);
       });
@@ -668,7 +708,77 @@ const SCREENS = {
     for (const q of [A, B]) if (q.blob) try { const c = await M.openClip(q.blob); if (!live()) return c.close(); q.clip = c; c.video.classList.remove('offstage'); q.canvas.before(c.video); draw(); } catch { /* the skeleton still shows */ }
   },
 
-  async trends({ view = null, metric = null, span = 90 } = {}, live) {
+  // Mark an alignment stick on the setup frame, so alignment is measured against it.
+  async stick({ id, all = null }, live) {
+    const s = await S.getSwing(id), track = s && await S.getTrack(id), blob = s && await S.videoFor(s);
+    if (!live()) return;
+    if (!s || !track) return back();
+    const mates = s.batch ? (await S.listSwings()).filter((q) => q.batch === s.batch && q.view === 'dtl') : [s];
+    let everyone = all ?? (mates.length > 1 && s.source === 'live');
+    const pts = s.stick ? [s.stick.a, s.stick.b] : [];
+    app.innerHTML = `${bar('Alignment stick')}
+      <p class="lede" style="margin-top:4px">Tap the end of your stick nearest the camera, then the far end. Alignment is then measured against the stick, not the camera’s line.</p>
+      <div class="stage" style="--aspect:${s.width}"><div class="box"><canvas id="pic"></canvas></div></div>
+      <p class="small" id="read" role="status" style="margin-top:10px;text-align:center"></p>
+      ${mates.length > 1 ? `<div class="choice" id="who"><button data-v="one" aria-pressed="${!everyone}">This swing</button><button data-v="all" aria-pressed="${everyone}">All ${mates.length} in this session</button></div><p class="mute small">Use all if the camera and stick didn’t move during the session.</p>` : ''}
+      <div class="stack"><button class="main" id="ok" disabled>Save</button>${s.stick ? '<button class="second" id="off">Remove the stick</button>' : ''}<button class="text" id="redo">Start the taps again</button></div>
+      <p class="mute small" style="margin-top:12px">For this to work, the phone should be upright and level, not tilted up or down.</p>`;
+    const cv = $('#pic'), cx = cv.getContext('2d'), H = 1000;
+    cv.height = H; cv.width = Math.round(H * s.width);
+    let img = null;
+    if (blob) {
+      try { const clip = await M.openClip(blob); try { await M.seek(clip.video, track[s.pos.address].t); img = document.createElement('canvas'); img.width = cv.width; img.height = cv.height; img.getContext('2d').drawImage(clip.video, 0, 0, cv.width, cv.height); } finally { clip.close(); } } catch { img = null; }
+    }
+    if (!img && s.thumbs?.address) img = await new Promise((ok) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => ok(null); im.src = s.thumbs.address; });
+    if (!live()) return;
+    const stick = () => (pts.length === 2 ? { a: pts[0], b: pts[1] } : null);
+    const draw = () => {
+      cx.setTransform(1, 0, 0, 1, 0, 0); cx.fillStyle = '#050d0c'; cx.fillRect(0, 0, cv.width, cv.height);
+      if (img) cx.drawImage(img, 0, 0, cv.width, cv.height);
+      cx.scale(H, H);
+      // The horizon, where the stick's line should be heading.
+      cx.strokeStyle = 'rgba(241,244,234,0.35)'; cx.lineWidth = 1.5 / H; cx.setLineDash([8 / H, 8 / H]);
+      cx.beginPath(); cx.moveTo(0, 0.5); cx.lineTo(s.width, 0.5); cx.stroke(); cx.setLineDash([]);
+      if (pts.length === 2) {
+        const [n, f] = pts[0][1] >= pts[1][1] ? pts : [pts[1], pts[0]], rise = n[1] - f[1];
+        if (rise > 0.015) {
+          const vx = n[0] + ((f[0] - n[0]) * (n[1] - 0.5)) / rise;
+          cx.strokeStyle = 'rgba(140,200,255,0.55)'; cx.lineWidth = 2 / H; cx.setLineDash([10 / H, 8 / H]);
+          cx.beginPath(); cx.moveTo(f[0], f[1]); cx.lineTo(vx, 0.5); cx.stroke(); cx.setLineDash([]);
+        }
+        cx.strokeStyle = '#8cc8ff'; cx.lineWidth = 6 / H; cx.lineCap = 'round';
+        cx.beginPath(); cx.moveTo(...pts[0]); cx.lineTo(...pts[1]); cx.stroke();
+      }
+      pts.forEach((q, k) => { cx.fillStyle = k ? '#8cc8ff' : '#f1f4ea'; cx.beginPath(); cx.arc(q[0], q[1], 14 / H, 0, 7); cx.fill(); });
+      const a = E.stickAim(stick(), { width: s.width, hand: s.hand });
+      $('#read').textContent = pts.length < 2 ? (pts.length ? 'Now tap the far end.' : 'Tap the end of the stick nearest the camera.')
+        : Number.isFinite(a) ? `Your stick points ${Math.abs(a) < 0.5 ? 'straight down the camera’s line' : `${Math.abs(a).toFixed(0)}° ${a > 0 ? 'left' : 'right'} of the camera’s line`}${s.hand === 'left' ? '' : ''}.`
+        : 'Those taps don’t run away from the camera. Tap the near end low in the picture and the far end higher up.';
+      $('#ok').disabled = !Number.isFinite(a);
+    };
+    draw();
+    cv.addEventListener('pointerdown', (e) => {
+      const r = cv.getBoundingClientRect(), q = [(e.clientX - r.left) / r.height, (e.clientY - r.top) / r.height];
+      if (pts.length >= 2) pts.length = 0;
+      pts.push(q); draw();
+    });
+    $('#redo').addEventListener('click', () => { pts.length = 0; draw(); });
+    $$('#who button').forEach((b) => b.addEventListener('click', () => { everyone = b.dataset.v === 'all'; $$('#who button').forEach((k) => k.setAttribute('aria-pressed', k === b)); }));
+    const apply = async (value) => {
+      for (const q of everyone ? mates : [s]) {
+        const tr = q.id === s.id ? track : await S.getTrack(q.id);
+        if (!tr) continue;
+        q.stick = value; Object.assign(q, remeasure(q, tr));
+        await S.saveSwing(q, null, null);
+      }
+      toast(value ? `Stick saved${everyone && mates.length > 1 ? ` for ${mates.length} swings` : ''}` : 'Stick removed'); back();
+    };
+    $('#ok').addEventListener('click', () => apply(stick()));
+    $('#off')?.addEventListener('click', () => apply(null));
+  },
+
+  async trends(arg = {}, live) {
+    let { view = null, metric = null, span = 90 } = arg;
     const all = await S.listSwings();
     if (!live()) return;
     view ||= all[0]?.view || 'face';
@@ -690,8 +800,7 @@ const SCREENS = {
       return `<li><button class="check" data-metric="${c.id}">${mark(c.verdict === 'better' ? 'good' : 'work')}<h3>${k.label} ${IN[k.position]}</h3><span class="v ${c.verdict === 'better' ? 't-good' : 't-work'}">${c.verdict === 'better' ? 'Better' : 'Worse'}</span><span class="d">${formatValue(k, c.before)} → ${formatValue(k, c.now)}. Target ${formatRange(k)}.${c.steadier !== null && Math.abs(c.steadier) > 0.25 ? ` ${c.steadier > 0 ? 'More consistent' : 'Less consistent'} too.` : ''}</span><span class="d">${c.nNow} recent swings against ${c.nBefore} before</span></button></li>`;
     };
     const cons = T.consistency(inSpan, view).filter((c) => Number.isFinite(c.score));
-    const k = metric && checkById[metric], pts = k ? T.readings(inSpan, metric) : [], byDay = T.byDay(pts);
-    const stat = (v) => { if (!k) return 'chalk'; const off = T.offTarget(k, v); return off === 0 ? 'good' : off <= k.margin ? 'work' : 'issue'; };
+    const statOf = (c, v) => { const off = T.offTarget(c, v); return off === 0 ? 'good' : off <= c.margin ? 'work' : 'issue'; };
     const tempoDays = T.tempoByDay(inSpan), speedDays = T.byDay(inSpan.filter((s) => s.tempo?.handMph).map((s) => ({ date: s.date, value: s.tempo.handMph })));
     app.innerHTML = `${head}
       <p class="mute small">${mine.length} swings over ${days} ${days === 1 ? 'day' : 'days'}. Only readings SwingLab is reasonably sure of are counted.</p>
@@ -701,9 +810,11 @@ const SCREENS = {
     : '<p class="mute">This needs at least 3 swings in your last 7 days of practice and 3 in the month before. Keep going and it fills in.</p>'}
       <h2>Over time</h2>
       <div class="choice" id="span">${[[30, '30 days'], [90, '90 days'], [0, 'All']].map(([v, t]) => `<button data-v="${v}" aria-pressed="${v === span}">${t}</button>`).join('')}</div>
-      ${options.length ? `<select id="metric" aria-label="Measurement" style="margin-top:8px">${options.map((c) => `<option value="${c.id}" ${c.id === metric ? 'selected' : ''}>${E.POSITION_NAMES[c.position]}: ${c.label.toLowerCase()}</option>`).join('')}</select>
-        <div style="margin-top:14px">${dayChart(byDay, { band: k.range[1] === 180 ? [k.range[0], 180] : k.range, fmt: (v) => formatValue(k, v), label: k.label, status: stat })}</div>
-        <p class="mute small">Each dot is a day’s typical reading, with a bar showing how much it varied that day. Shaded: the target, ${formatRange(k)}.</p>`
+      ${options.length ? `<p class="mute small">Every measurement at a glance: its trend and latest day. Tap one for the full chart.</p>
+        ${E.POSITIONS.filter((p) => options.some((c) => c.position === p)).map((p) => `<h3 class="tgroup">${E.POSITION_NAMES[p]}</h3><ul class="trows">${options.filter((c) => c.position === p).map((c) => {
+          const dd = T.byDay(T.readings(inSpan, c.id)), last = dd[dd.length - 1], st = statOf(c, last.median);
+          return `<li><button class="trow" data-metric="${c.id}" aria-expanded="false"><span><strong>${c.label}</strong><small>${dd.reduce((a, x) => a + x.n, 0)} swings</small></span>${spark(dd, c)}<span class="v t-${st}">${formatValue(c, last.median)}</span></button><div class="tchart" hidden></div></li>`;
+        }).join('')}</ul>`).join('')}`
     : '<p class="mute">Not enough confident readings in this period yet.</p>'}
       ${tempoDays.length ? `<h2>Tempo</h2>${dayChart(tempoDays, { band: [2.7, 5.1], fmt: (v) => `${v.toFixed(1)}:1`, label: 'Tempo' })}<p class="mute small">Shaded: the range most tour players fall in. Consistency matters more than the number.</p>` : ''}
       ${speedDays.length ? `<h2>Hand speed</h2>${dayChart(speedDays, { fmt: (v) => `${Math.round(v)} mph`, label: 'Hand speed' })}<p class="mute small">From slo-mo clips only. Hands, not the clubhead.</p>` : ''}
@@ -711,8 +822,21 @@ const SCREENS = {
         <table style="margin-top:8px"><tbody>${[...cons.slice(0, 2), ...cons.slice(-2).reverse()].map((c, i) => `<tr><td>${checkById[c.id].label}<small>${E.POSITION_NAMES[checkById[c.id].position]}</small></td><td class="${i < 2 ? 't-good' : 't-work'}">${i < 2 ? 'Steady' : 'Varies'}</td></tr>`).join('')}</tbody></table>` : ''}`;
     $$('#tv button').forEach((b) => b.addEventListener('click', () => go('trends', { view: b.dataset.v, span }, { keep: false })));
     $$('#span button').forEach((b) => b.addEventListener('click', () => go('trends', { view, metric, span: +b.dataset.v }, { keep: false })));
-    $('#metric')?.addEventListener('change', (e) => go('trends', { view, metric: e.target.value, span }, { keep: false }));
-    $$('[data-metric]').forEach((b) => b.addEventListener('click', () => go('trends', { view, metric: b.dataset.metric, span }, { keep: false })));
+    // Open a measurement's full chart in place, so the list keeps its scroll position.
+    const open = (id, scroll = false) => {
+      const row = $(`.trow[data-metric="${id}"]`); if (!row) return;
+      const box = row.nextElementSibling, opening = row.getAttribute('aria-expanded') !== 'true';
+      $$('.trow[aria-expanded="true"]').forEach((r) => { r.setAttribute('aria-expanded', 'false'); r.nextElementSibling.hidden = true; });
+      if (!opening) return;
+      const c = checkById[id], dd = T.byDay(T.readings(inSpan, id));
+      box.innerHTML = `${dayChart(dd, { band: c.range[1] === 180 ? [c.range[0], 180] : c.range, fmt: (v) => formatValue(c, v), label: c.label, status: (v) => statOf(c, v) })}
+        <p class="mute small">Each dot is a day’s typical reading, with a bar for how much it varied. Shaded: the target, ${formatRange(c)}.</p>`;
+      box.hidden = false; row.setAttribute('aria-expanded', 'true');
+      if (scroll) row.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    $$('.trow').forEach((b) => b.addEventListener('click', () => open(b.dataset.metric)));
+    $$('button.check[data-metric]').forEach((b) => b.addEventListener('click', () => open(b.dataset.metric, true)));
+    if (metric && arg?.metric) open(metric, true);
   },
 
   async settings(_, live) {
@@ -788,12 +912,14 @@ const SCREENS = {
 };
 
 // ───────────── shared pieces of screens ─────────────
+/** Everything a swing's numbers depend on, re-worked out after a position is moved or a stick is marked. */
+const remeasure = (s, track) => E.measure(track, s.pos, { view: s.view, hand: s.hand, heightIn: s.heightIn, width: s.width, stick: s.stick || null, realFps: s.realFps, quality: s.problems, corrected: s.corrected, timing: s.timing });
 const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 function makeSwing(r, { view, source, prefs, batch = null, videoId = null, clip = null, date = Date.now() }) {
   return {
     id: newId(), date, view, source, hand: prefs.hand, heightIn: prefs.heightIn, width: r.width, fps: r.fps, realFps: r.realFps,
     timing: r.timing, pos: r.pos, thumbs: r.thumbs, results: r.results, statuses: r.statuses, priorities: r.priorities, tempo: r.tempo, problems: r.problems, corrected: {},
-    detect: r.detect, batch, videoId, clip,
+    detect: r.detect, batch, videoId, clip, stick: r.stick || null,
   };
 }
 /** Saves a swing. Returns false when only the numbers fitted. */
@@ -887,8 +1013,20 @@ function rails(s) {
   }).join('');
   return `<svg class="trend" viewBox="0 -4 ${W} ${H + 40}" style="height:auto;margin-top:14px" role="img" aria-label="${lines.map((q) => `${q.name} ${formatValue(q.c, q.r.value)}`).join(', ')}">
     <path d="M${aimX} ${bot}L${aimX} ${top}" stroke="#8cc8ff" stroke-width="5" stroke-linecap="round"/><path d="M${aimX - 7} ${top + 9}L${aimX} ${top}L${aimX + 7} ${top + 9}" stroke="#8cc8ff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="${aimX}" y="${H + 14}" text-anchor="middle" style="fill:#8cc8ff;font-weight:650">Aim line</text><text x="${aimX}" y="${H + 30}" text-anchor="middle">to target</text>
+    <text x="${aimX}" y="${H + 14}" text-anchor="middle" style="fill:#8cc8ff;font-weight:650">${s.stick ? 'Your stick' : 'Aim line'}</text><text x="${aimX}" y="${H + 30}" text-anchor="middle">${s.stick ? 'marked' : 'camera line'}</text>
     ${body}</svg>`;
+}
+
+/** A tiny trend line for a list row: daily typical values, with the target band behind. */
+function spark(days, c) {
+  const W = 92, H = 30, vals = days.map((d) => d.median), band = c.range[1] === 180 ? [c.range[0], Math.max(...vals, c.range[0]) + 1] : c.range;
+  let lo = Math.min(...vals, band[0]), hi = Math.max(...vals, band[1]);
+  const pad = (hi - lo) * 0.1 || 1; lo -= pad; hi += pad;
+  const y = (v) => 2 + (1 - (v - lo) / (hi - lo)) * (H - 4), x = (k) => (days.length === 1 ? W - 6 : 3 + (k / (days.length - 1)) * (W - 9));
+  const last = days[days.length - 1];
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" aria-hidden="true"><rect class="band" x="0" width="${W}" y="${y(band[1]).toFixed(1)}" height="${Math.max(1, y(band[0]) - y(band[1])).toFixed(1)}" rx="2"/>
+    ${days.length > 1 ? `<path d="M${days.map((d, k) => `${x(k).toFixed(1)} ${y(d.median).toFixed(1)}`).join('L')}" fill="none" stroke="${COLOR.chalk}" stroke-width="1.6" stroke-linejoin="round" opacity="0.8"/>` : ''}
+    <circle cx="${x(days.length - 1).toFixed(1)}" cy="${y(last.median).toFixed(1)}" r="3" fill="${COLOR.chalk}"/></svg>`;
 }
 
 /** A small chart of daily values: dot for the typical value, bar for the middle half. Shaded band is the target. */

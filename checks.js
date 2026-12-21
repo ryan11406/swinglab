@@ -42,7 +42,7 @@ const DRILLS = {
   separation: ['Hips stay, shoulders go', 'Hold a club across your hips with your hands. Turn your shoulders as far as you can while the club stays pointing almost at the ball.'],
   stayDown: ['Brush the ground', 'Make half swings that brush the grass after the ball, holding your knee flex until the club is past your trail foot.'],
 };
-const d = (...ids) => ids.map((i) => ({ name: DRILLS[i][0], how: DRILLS[i][1] }));
+const d = (...ids) => ids.map((i) => ({ key: i, name: DRILLS[i][0], how: DRILLS[i][1] }));
 export const ALL_DRILLS = DRILLS;
 
 const bendDTL = (c, n) => c.leanFromVertical(c.hip(n), c.chest(n), c.sign);

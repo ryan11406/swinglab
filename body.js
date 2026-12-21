@@ -114,8 +114,8 @@ export const depth = (p, view) => (view === 'face' ? -p[2] : p[0]);
 const f = (n) => n.toFixed(3);
 
 /** Silhouette of the golfer as SVG shapes in metres, feet at y = 0. */
-export function figureShapes(view, t, { hand = 'right', club = true, ball = false, cls = 'fig' } = {}) {
-  const g = golferAt(t), P = (k) => project(g[k], view, hand);
+export function figureShapes(view, t, { hand = 'right', club = true, ball = false, cls = 'fig', change = {}, noTrailArm = false } = {}) {
+  const g = golferAt(t, change), P = (k) => project(g[k], view, hand);
   const line = (w, ...ks) => `<path d="M${ks.map((k) => P(k).map(f).join(' ')).join('L')}" stroke-width="${w}"/>`;
   const [hx, hy] = P('head');
   const far = [
@@ -124,7 +124,7 @@ export function figureShapes(view, t, { hand = 'right', club = true, ball = fals
   const near = [
     line(0.13, 'hipT', 'knT'), line(0.095, 'knT', 'anT'), line(0.075, 'heT', 'toT'),
     `<path class="solid" d="M${['shL', 'shT', 'hipT', 'hipL'].map((k) => P(k).map(f).join(' ')).join('L')}Z" stroke-width="0.14"/>`,
-    line(0.085, 'shT', 'elT'), line(0.065, 'elT', 'wrT'),
+    noTrailArm ? '' : line(0.085, 'shT', 'elT'), noTrailArm ? '' : line(0.065, 'elT', 'wrT'),
     `<path d="M${['shL', 'shT'].map((k) => P(k)).reduce((a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]).map(f).join(' ')}L${f(hx)} ${f(hy)}" stroke-width="0.09"/>`,
     `<ellipse class="solid" cx="${f(hx)}" cy="${f(hy)}" rx="0.095" ry="0.12" stroke-width="0"/>`,
   ].join('');

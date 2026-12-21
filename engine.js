@@ -400,7 +400,26 @@ const FAST = new Set(['transition', 'downswing', 'impact', 'follow']);
 export const confidenceLevel = (c) => (c >= 0.7 ? 'high' : c >= 0.45 ? 'medium' : 'low');
 
 /** Everything a check needs to read the swing. Distances come out in inches. */
-export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, width = 9 / 16 }) {
+/**
+ * Which way an alignment stick on the ground points, from two taps on the picture, in degrees against the
+ * camera's line of sight. Same convention as body lines: positive points left of the camera line for a
+ * right-handed golfer (open), negative right of it.
+ *
+ * A line on the ground heads for a vanishing point on the horizon. With the phone upright, the horizon runs
+ * across the middle of the picture, and the vanishing point's distance from centre gives the angle.
+ * stick: { a: [x, y], b: [x, y] } in picture heights. Returns NaN if the taps can't give a direction.
+ */
+export const FOCAL = 1.0; // the phone's lens, in picture heights. Main camera, portrait.
+export function stickAim(stick, { width = 9 / 16, hand = 'right' } = {}) {
+  if (!stick?.a || !stick?.b) return NaN;
+  const [near, far] = stick.a[1] >= stick.b[1] ? [stick.a, stick.b] : [stick.b, stick.a];
+  const rise = near[1] - far[1];
+  if (rise < 0.015 || far[1] <= 0.5) return NaN; // flat in the picture, or reaching above the horizon
+  const vx = near[0] + ((far[0] - near[0]) * (near[1] - 0.5)) / rise, cx = width / 2;
+  return deg(Math.atan((-(hand === 'left' ? -1 : 1) * (vx - cx)) / FOCAL));
+}
+
+export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, width = 9 / 16, stick = null }) {
   const R = roles(hand), sign = hand === 'left' ? -1 : 1, L = legLength(track);
   const inch = (0.491 * heightIn) / L; // hip to ankle is about 49% of height
   const at = (name) => track[typeof name === 'number' ? name : pos[name]];
@@ -430,7 +449,6 @@ export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, w
    * for a right-handed golfer), negative is closed.
    * Perspective is undone using the 3D depth of each end, assuming a standard phone lens.
    */
-  const FOCAL = 1.0; // the phone's lens, in picture heights. Main camera in portrait.
   const aimOf = (n, lead, trail) => {
     const a = at(n), wl = lead(a.w), wt = trail(a.w), pl = lead(a.p), pq = trail(a.p);
     if (!wl || !wt) return NaN;
@@ -449,10 +467,13 @@ export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, w
     for (let k = i; k >= 0 && t0 - track[k].t <= 0.4; k--) { const v = aimOf(k, lead, trail); if (Number.isFinite(v)) vals.push(v); }
     return vals.length ? median(vals) : NaN;
   };
+  // Against the alignment stick when one is marked, otherwise against the camera's line of sight.
+  const ref = Number.isFinite(stickAim(stick, { width, hand })) ? stickAim(stick, { width, hand }) : 0;
   const aim = {
-    feet: () => settled(footMid('L'), footMid('T')),
-    hips: () => settled(jw('LHip'), jw('THip')),
-    shoulders: () => settled(jw('LSh'), jw('TSh')),
+    feet: () => settled(footMid('L'), footMid('T')) - ref,
+    hips: () => settled(jw('LHip'), jw('THip')) - ref,
+    shoulders: () => settled(jw('LSh'), jw('TSh')) - ref,
+    stick: ref,
   };
   return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, along, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
 }
@@ -571,7 +592,7 @@ export function analyze(raw, opts) {
   const timing = { slow, mixed: slow > 1 };
   const m = measure(track, pos, { ...opts, realFps, quality: problems, timing });
   m.detect.size = +legLength(track).toFixed(3); // leg length in picture heights
-  return { ok: !problems.some((p) => p.blocking), problems, track, pos, timing, realFps, ...m };
+  return { ok: !problems.some((p) => p.blocking), problems, track, pos, timing, realFps, stick: opts.stick || null, ...m };
 }
 
 // ───────────── watching for a swing live ─────────────

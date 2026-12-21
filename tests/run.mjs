@@ -215,3 +215,42 @@ test('a long range clip with one swing in it', () => {
   const coarse = frames.filter((_, i) => i % 4 === 0); // about 8 a second, like the first look on a long clip
   assert.equal(E.findSwings(coarse).length, 1);
 });
+
+// ───────────── alignment stick ─────────────
+// A phone held upright 1.1 m off the ground, looking level, with the main lens. Ground points projected exactly.
+const camera = (X, Z, width = 9 / 16, h = 1.1) => [width / 2 + (E.FOCAL * X) / Z, 0.5 + (E.FOCAL * h) / Z];
+const stickAt = (yawDeg, side = 0.35) => {
+  const a = yawDeg * Math.PI / 180, p0 = [side, 2.2], p1 = [side + Math.sin(a) * 1.6, 2.2 + Math.cos(a) * 1.6];
+  return { a: camera(...p0), b: camera(...p1) };
+};
+test('alignment stick angle from two taps', () => {
+  // Lateral drift toward the ball side (+x for a right-hander) points right of the line: closed, negative.
+  for (const yaw of [-8, -3, 0, 4, 10]) {
+    assert.ok(Math.abs(E.stickAim(stickAt(yaw)) + yaw) < 0.3, `yaw ${yaw} read ${E.stickAim(stickAt(yaw))}`);
+    assert.ok(Math.abs(E.stickAim(stickAt(yaw), { hand: 'left' }) - yaw) < 0.3, 'mirrored for left-handers');
+  }
+  const s = stickAt(5); assert.equal(E.stickAim({ a: s.b, b: s.a }).toFixed(3), E.stickAim(s).toFixed(3), 'tap order doesn’t matter');
+  assert.ok(Number.isNaN(E.stickAim({ a: [0.2, 0.8], b: [0.4, 0.805] })), 'flat line refused');
+  assert.ok(Number.isNaN(E.stickAim(null)));
+});
+test('alignment is measured against the stick when one is marked', () => {
+  const { frames, width } = simulate({ view: 'dtl' });
+  const plain = E.analyze(frames, { view: 'dtl', hand: 'right', heightIn: 70, width, srcFps: 240, luma: 120 });
+  const stick = stickAt(-6); // the stick points 6° right of the camera line, i.e. reads 6° "open" from the camera
+  const withStick = E.analyze(frames, { view: 'dtl', hand: 'right', heightIn: 70, width, srcFps: 240, luma: 120, stick });
+  for (const id of ['d-feet', 'd-hips', 'd-shoulders']) {
+    const diff = value(withStick, id) - value(plain, id);
+    assert.ok(Math.abs(diff + E.stickAim(stick)) < 0.01, `${id} shifted by ${diff}`);
+  }
+  assert.equal(value(withStick, 'd-takehands'), value(plain, 'd-takehands'), 'nothing else changes');
+});
+
+test('every drill has a picture, for both hands', async () => {
+  const { drillSVG } = await import('../drawings.js');
+  for (const c of CHECKS) for (const d of [...(c.lowDrills || []), ...(c.highDrills || [])]) {
+    for (const hand of ['right', 'left']) {
+      const svg = drillSVG(d.key, hand);
+      assert.ok(svg.startsWith('<svg') && !/NaN|undefined/.test(svg), `${d.key} ${hand}`);
+    }
+  }
+});

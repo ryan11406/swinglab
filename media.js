@@ -165,7 +165,7 @@ export async function scanClip(blob, { range, step = () => {}, stopped = () => f
 }
 
 /** Reads a clip and returns the analysis, plus a still for each position. `step(fraction, text, canvas, pose)` reports progress. */
-export async function analyzeClip(blob, { view, hand, heightIn, range, scan, step = () => {}, stopped = () => false }) {
+export async function analyzeClip(blob, { view, hand, heightIn, range, scan, stick = null, step = () => {}, stopped = () => false }) {
   step(0, 'Opening the video');
   const clip = await openClip(blob), v = clip.video;
   try {
@@ -179,7 +179,7 @@ export async function analyzeClip(blob, { view, hand, heightIn, range, scan, ste
     const fps = scan.fps;
     const coarse = scan.coarse.filter((f) => f.t >= a - 1e-6 && f.t <= b + 1e-6);
     const coverage = coarse.filter((f) => f.p).length / Math.max(1, coarse.length), luma = median(scan.lumas);
-    const opts = { view, hand, heightIn, width, srcFps: fps, luma };
+    const opts = { view, hand, heightIn, width, srcFps: fps, luma, stick };
     const all = findSwings(coarse);
     // The fastest swing in the range, the later one if two are close: practice swings come first.
     const win = all.reduce((best, w) => (!best || w.speed > best.speed * 0.85 ? w : best), null);
