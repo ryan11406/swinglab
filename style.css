@@ -183,3 +183,18 @@ select, input[type="number"] { font: inherit; font-weight: 600; color: var(--cha
 .chips:empty { display: none; }
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 5px 6px 5px 11px; border-radius: 16px; background: var(--rise); font-size: 14px; font-weight: 650; }
 .chip svg { width: 15px; height: 15px; opacity: 0.8; } .chip.clear { padding: 5px 11px; color: var(--mute); font-weight: 600; }
+
+/* Good and bad shot tags */
+.shots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .shots button { min-height: 48px; min-width: 76px; border-radius: 13px; background: var(--rise); text-align: center; font-weight: 700; }
+.shots [data-shot="good"][aria-pressed="true"] { background: var(--good); color: #0a1716; } .shots [data-shot="bad"][aria-pressed="true"] { background: var(--issue); color: #0a1716; }
+.shotrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 16px 0; }
+.rows > li.tagged { display: flex; align-items: center; gap: 10px; } .tagged .row { flex: 1; width: auto; } .shots.mini { gap: 6px; flex: none; } .shots.mini button { min-width: 54px; min-height: 44px; font-size: 15px; }
+
+/* Hands-free: the last swing */
+.cam .lastshot { position: absolute; left: 14px; right: 14px; bottom: calc(var(--bottom) + 122px); z-index: 6; display: grid; gap: 8px; background: #0a1716e6; border-radius: 20px; padding: 12px; } .cam .lastshot[hidden] { display: none; }
+.lastshot p { text-align: center; font-weight: 650; } .lastshot .shots button { min-height: 52px; font-size: 18px; } .lastshot .toss { min-height: 64px; border-radius: 15px; border: 2px solid #ffffff59; text-align: center; font-weight: 750; font-size: 19px; }
+.cam.session .headline { grid-template-columns: 64px 1fr 64px; } .cam.session .headline #flip { justify-self: end; } .cam.session .headline #end { width: 64px; }
+.cam.session .stickchip { bottom: auto; top: calc(var(--top) + 84px); }
+
+/* Settings: Advanced */
+.adv { margin-top: 30px; border-top: 1px solid var(--line); padding-top: 10px; } .adv > summary { font-size: 20px; color: var(--chalk); min-height: 44px; display: flex; align-items: center; } .adv h2:first-of-type { margin-top: 14px; }

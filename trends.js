@@ -139,3 +139,43 @@ export function focus(swings, { club = 'iron', days = 30, max = 60, min = 3, top
   const items = rows.sort((a, b) => b.score - a.score).filter((r) => !seen.has(r.family) && seen.add(r.family)).slice(0, top);
   return { items, n: use.length, from: use[use.length - 1].date, to: use[0].date };
 }
+
+// ───────────── good shots against bad shots ─────────────
+
+export const SHOTS_NEEDED = 8;
+
+/** Mann–Whitney: how often values in `a` beat values in `b`, and how surprising that is (in standard deviations). */
+function rankTest(a, b) {
+  let u = 0;
+  for (const x of a) for (const y of b) u += x > y ? 1 : x === y ? 0.5 : 0;
+  const n = a.length * b.length;
+  return Math.abs(u - n / 2) / Math.sqrt((n * (a.length + b.length + 1)) / 12);
+}
+
+/**
+ * Which readings differ between the shots you tagged good and the ones you tagged bad, for one club and angle.
+ * swing.shot is 'good', 'bad' or missing. A check needs `min` confident readings on each side, and only differences
+ * clearly bigger than your normal swing-to-swing variation are returned, biggest first.
+ * Returns { good, bad, enough, compared, items: [{ id, good, bad, nGood, nBad, z }] }.
+ */
+export function shotDifferences(swings, { view, club = 'iron', min = SHOTS_NEEDED } = {}) {
+  const mine = ofClub(swings, club).filter((s) => s.view === view), of = (k) => mine.filter((s) => s.shot === k);
+  const g = of('good'), b = of('bad'), items = [];
+  const out = { good: g.length, bad: b.length, enough: g.length >= min && b.length >= min, compared: 0, items };
+  if (!out.enough) return out;
+  for (const c0 of CHECKS) {
+    if (c0.view !== view) continue;
+    const c = checkFor(c0.id, club);
+    // Body lines can only be compared when they were all measured against a stick.
+    const vals = (xs) => readings(c.aim ? xs.filter((s) => s.stick) : xs, c.id).map((p) => p.value);
+    const G = vals(g), B = vals(b);
+    if (G.length < min || B.length < min) continue;
+    out.compared++;
+    const mg = median(G), mb = median(B), usual = Math.max((spread(G) + spread(B)) / 2, c.margin * 0.3), z = rankTest(G, B);
+    // About twenty checks are compared at once, so one alone has to be very unlikely to be chance.
+    if (z < 3 || Math.abs(mg - mb) < usual) continue;
+    items.push({ id: c.id, good: mg, bad: mb, nGood: G.length, nBad: B.length, z });
+  }
+  items.sort((x, y) => y.z - x.z);
+  return out;
+}

@@ -7,10 +7,11 @@ const open = () => new Promise((ok, no) => {
 });
 let db;
 const base = async () => (db ||= await open());
+// Reading something that isn't there gives undefined.
 const run = async (stores, mode, fn) => {
   const t = (await base()).transaction(stores, mode);
   const out = fn(...stores.map((s) => t.objectStore(s)));
-  return new Promise((ok, no) => { t.oncomplete = () => ok(out?.result ?? out); t.onerror = t.onabort = () => no(t.error || new Error('Couldn’t save')); });
+  return new Promise((ok, no) => { t.oncomplete = () => ok(out instanceof IDBRequest ? out.result : out); t.onerror = t.onabort = () => no(t.error || new Error('Couldn’t save')); });
 };
 
 /** Poses take far less room as one block of numbers. */
@@ -45,6 +46,27 @@ export async function deleteSwing(id) {
   const shared = all.some((q) => q.id !== id && videoKey(q) === key);
   await run(['swings', 'tracks', 'videos'], 'readwrite', (s, t, v) => { s.delete(id); t.delete(id); if (!shared) v.delete(key); });
 }
+
+/** Tags a shot 'good' or 'bad', or clears it with null. */
+export const tagSwing = (id, shot) => run(['swings'], 'readwrite', (s) => { const r = s.get(id); r.onsuccess = () => { if (r.result) s.put({ ...r.result, shot }, id); }; });
+
+/**
+ * Which videos a cleanup may delete: ones where every swing cut from them is older than `days` and has all its key
+ * frames. videos: [{ key, size }]. Swings, results, joint positions and key frames are never part of it.
+ */
+export function pickOldVideos(swings, videos, days, now = Date.now()) {
+  const cut = now - days * 864e5, by = new Map();
+  for (const s of swings) { const k = videoKey(s); if (!by.has(k)) by.set(k, []); by.get(k).push(s); }
+  const pick = videos.filter(({ key }) => by.get(key)?.every((s) => s.date < cut && s.thumbs && Object.values(s.thumbs).filter(Boolean).length >= 9));
+  return { keys: pick.map((v) => v.key), bytes: pick.reduce((n, v) => n + v.size, 0), swings: pick.reduce((n, v) => n + by.get(v.key).length, 0) };
+}
+/** Every saved video's key and size. One at a time, so a big library doesn't fill the memory. */
+export async function listVideos() {
+  const keys = (await run(['videos'], 'readonly', (v) => v.getAllKeys())) || [], out = [];
+  for (const key of keys) { const b = await getVideo(key); if (b?.size) out.push({ key, size: b.size }); }
+  return out;
+}
+export const deleteVideos = (keys) => run(['videos'], 'readwrite', (v) => { for (const k of keys) v.delete(k); });
 
 /**
  * Unfinished work. A job is one video waiting to be analyzed, with what's needed to carry on:
@@ -105,10 +127,14 @@ export async function readBackup(file) {
   const len = new Uint32Array(await file.slice(m, m + 4).arrayBuffer())[0];
   const { index } = JSON.parse(await file.slice(m + 4, m + 4 + len).text());
   let at = m + 4 + len;
+  const stray = '[object IDBRequest]'; // versions before 1.24 wrote this after a swing that had no video
   for (const e of index) {
     const data = new Float32Array(await file.slice(at, at + e.track).arrayBuffer()); at += e.track;
     const video = e.video ? new Blob([await file.slice(at, at + e.video).arrayBuffer()], { type: e.type }) : null; at += e.video;
-    await saveSwing(e.swing, unpackTrack({ joints: e.joints, data }), video);
+    if (!e.video && (await file.slice(at, at + stray.length).text()) === stray) at += stray.length;
+    // A backup from before you tagged this shot doesn't wipe the tag.
+    const now = e.swing.shot ? null : await getSwing(e.swing.id);
+    await saveSwing(now?.shot ? { ...e.swing, shot: now.shot } : e.swing, unpackTrack({ joints: e.joints, data }), video);
   }
   return index.length;
 }

@@ -9,8 +9,9 @@ import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
+import { spokenCall, SetupWatcher } from './coach.js';
 
-const VERSION = '1.23';
+const VERSION = '1.24';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -42,6 +43,21 @@ const sound = {
   fail() { if (this.on()) M.tone(520, 390); },
   tick() { if (this.on()) M.tone(990); },
 };
+// The voice: one short cue after each live swing, and one setup call before it.
+const voiceOn = () => S.settings.read().voice !== false && M.voice.supported;
+const callFor = (swing, told = []) => spokenCall(swing, { told, body: S.settings.read().voiceBody === true });
+/** Starts the sounds and the voice. Call straight from a tap: iPhones allow neither without one. */
+const unlockAudio = () => { M.unlockSound(); if (voiceOn()) M.voice.unlock(); };
+/** Good and Bad buttons for a shot. Tap the lit one again to clear it. */
+const shotButtons = (s, cls = '') => `<div class="shots ${cls}" data-shot-id="${s.id}" role="group" aria-label="How was the shot?">${[['good', 'Good'], ['bad', 'Bad']].map(([v, t]) => `<button data-shot="${v}" aria-pressed="${s.shot === v}">${t}</button>`).join('')}</div>`;
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-shot]'); if (!b) return;
+  const box = b.closest('[data-shot-id]'), v = b.getAttribute('aria-pressed') === 'true' ? null : b.dataset.shot;
+  try { await S.tagSwing(box.dataset.shotId, v); } catch { return toast('That didn’t save. Try again.'); }
+  $$('[data-shot]', box).forEach((k) => k.setAttribute('aria-pressed', k.dataset.shot === v));
+  if (swingNow?.id === box.dataset.shotId) swingNow.shot = v;
+  box.dispatchEvent(new CustomEvent('shot', { detail: v }));
+});
 /** Keeps the screen on while work runs, because iPhones pause a page when the screen locks. Returns a release. */
 function keepAwake() {
   let lock = null, on = true;
@@ -220,7 +236,7 @@ const SCREENS = {
       ${jobs.length ? `<div class="card"><h3>${jobs.length} ${jobs.length === 1 ? 'video' : 'videos'} didn’t finish analyzing</h3><p class="mute small">iOS closed SwingLab before it was done. Swings already finished were kept.</p>
         <div class="stack" style="margin-top:10px"><button class="main" id="resume">Finish ${jobs.length === 1 ? 'it' : 'them'}</button><button class="text" id="drop">Discard</button></div></div>` : ''}
       ${offer ? `<div class="card"><h3>More accurate tracking</h3><p class="mute small">A larger tracking model reads joints more reliably, especially when you’re small in the frame or partly hidden. It’s a one-time ${Pose.HEAVY_MB} MB download, and analysis takes about twice as long.</p>
-        <div class="stack" style="margin-top:10px"><button class="second" data-go="settings">Set it up in Settings</button><button class="text" id="later">Not now</button></div></div>` : ''}
+        <div class="stack" style="margin-top:10px"><button class="second" data-go="settings" data-arg='{"advanced":true}'>Set it up in Settings</button><button class="text" id="later">Not now</button></div></div>` : ''}
       <div class="stack"><button class="main" data-go="view">Analyze a swing</button></div>
       ${focusCard(swings)}
       ${top ? `<h2>Your biggest misses</h2>${fz.items.map((it, k) => { const q = checkFor(it.id, last.club); return `<button class="next" data-go="focus" data-arg='${JSON.stringify({ club: last.club || 'iron' })}'><strong>${k + 1}. ${q.label} ${IN[q.position]}</strong><strong class="t-${it.issues * 2 >= it.misses ? 'issue' : 'work'}">${it.misses}/${it.n}</strong><span class="p">Missed in ${it.misses} of ${it.n} ${VIEW[q.view].toLowerCase()} swings, usually ${formatValue(q, it.typical)}${direction(q, it.typical) ? ` ${direction(q, it.typical)}` : ''}</span></button>`; }).join('')}
@@ -259,7 +275,8 @@ const SCREENS = {
         <button class="second" data-go="live" data-arg='${JSON.stringify({ view })}'>${icon('camera')}Use the live camera</button>
         <button class="second" data-go="live" data-arg='${JSON.stringify({ view, session: true })}'>${icon('camera')}Hands-free session</button>
       </div>
-      <p class="mute small" style="margin-top:12px">Hands-free: prop the phone up and keep hitting. Each swing is captured, analyzed and saved by itself, and you get one report for the session. One beep: ready. Two beeps: swing captured. Rising chime: analyzed and saved. Low tone: that swing couldn’t be used.</p>
+      <p class="mute small" style="margin-top:12px">Hands-free: prop the phone up and keep hitting. Each swing is captured, analyzed and saved by itself, and you get one report for the session. One beep: ready. Two beeps: swing captured. Rising chime: analyzed and saved. Low tone: that swing couldn’t be used. With the voice on, it then says the biggest miss as a short swing thought, or “Good swing”. If it isn’t sure, you only hear the chime.</p>
+      <p class="mute small" style="margin-top:10px">Once you’re still at the ball, it tells you if your setup is clearly off: ${face ? 'stance width and spine tilt from this angle' : 'forward bend and knee flex from this angle, plus alignment if you’ve marked your stick'}.</p>
       <p class="mute small" style="margin-top:20px">Pick one video to check its trim, or several to analyze them all in one go. SwingLab finds each swing and trims to it, and a clip with several swings is split up.</p>
       <p class="mute small" style="margin-top:10px">For the most accurate numbers, film with Slo-mo in the Camera app and upload it. The live camera runs at a lower frame rate, which is fine for quick checks between shots.</p>
       ${view === 'dtl' ? '<p class="mute small" style="margin-top:10px">To check your alignment, put the phone right behind you, looking straight down the line your clubface aims at. An alignment stick on that line helps.</p>' : ''}`;
@@ -337,18 +354,29 @@ const SCREENS = {
   // session: hands-free. Every swing is captured, analyzed and saved without touching the phone, all in one session.
   async live({ view, session = false }) {
     const prefs = S.settings.read(), hand = prefs.hand, club = prefs.club || 'iron', batch = session ? newId() : null, kept = [];
-    let skipped = 0, lastNote = '';
+    let skipped = 0, lastNote = '', shots = 0;
     app.className = 'full';
+    const box0 = () => $('.cam');
     app.innerHTML = `<div class="cam"><video playsinline muted></video><div class="guide">${guide(view, hand)}</div>
       <div class="headline">${session ? '<button id="end" aria-label="End the session" style="font-weight:700;padding:0 10px">Done</button>' : `<button data-back aria-label="Close camera">${icon('close')}</button>`}<p class="say" role="status">Starting the camera</p><button id="flip" aria-label="Switch camera">${icon('flip')}</button></div>
       ${view === 'dtl' ? '<canvas class="stickview" aria-hidden="true"></canvas><button id="stk" class="stickchip" aria-pressed="false">Stick: off</button>' : ''}
-      <div class="foot"><span id="rate"></span><button class="rec" aria-label="Record by hand" disabled><i></i></button><span id="tally">${session ? 'Hands-free session' : 'Auto-detect is on'}</span></div></div>`;
+      <div class="foot"><span id="rate"></span><button class="rec" aria-label="Record by hand" disabled><i></i></button><span id="tally">${session ? 'Hands-free session' : 'Auto-detect is on'}</span></div>
+      ${session ? '<div class="lastshot" hidden></div>' : ''}</div>`;
+    if (session) box0().classList.add('session');
     let liveStick = null, marking = false, liveHorizon = null; // an alignment stick, marked on the live picture
     const box = $('.cam'), video = $('video', box), say = $('.say'), rec = $('.rec'), cam = new M.Camera(video);
     let on = true, manual = false, facing = 'environment', lock, raf;
     const tell = (a, b = '') => { const html = `${a}${b ? `<small>${b}</small>` : ''}`; if (say.dataset.t !== html) { say.dataset.t = html; say.innerHTML = html; } };
-    leave = () => { on = false; cancelAnimationFrame(raf); cam.close(); lock?.release?.(); };
-    M.unlockSound();
+    leave = () => { on = false; cancelAnimationFrame(raf); cam.close(); lock?.release?.(); M.voice.stop(); };
+    unlockAudio();
+    // iPhones can pause the camera picture while the phone is talking. Start it again straight away.
+    const wake = () => { if (on && cam.stream && video.paused) video.play().catch(() => {}); };
+    video.addEventListener('pause', wake);
+    const speak = async (text) => { if (!voiceOn()) return false; const heard = await M.voice.say(text); wake(); if (on && !heard && !M.voice.unlocked) toast('Tap the screen once to turn the voice back on'); return heard; };
+    // Any tap brings the sound and voice back after a trip to another app.
+    box.addEventListener('click', () => { if (voiceOn() && !M.voice.unlocked) unlockAudio(); });
+    const setup = new SetupWatcher({ view, hand, heightIn: prefs.heightIn, club });
+    let told = [], analyzing = null, last1 = null; // last1: the last swing, for tagging, discarding and undo
     navigator.wakeLock?.request('screen').then((l) => { if (on) lock = l; else l.release(); }).catch(() => {});
     const start = async () => {
       try { await cam.open(facing); } catch (e) {
@@ -367,27 +395,74 @@ const SCREENS = {
     let paused = false, watch = null, state = '';
     const tally = () => { if (session) $('#tally').textContent = `${kept.length} saved${skipped ? `, ${skipped} skipped` : ''}${lastNote ? ` · ${lastNote}` : ''}`; };
     // In a session the camera stays up: analyze this swing while you tee up the next, then watch again.
-    const another = async (blob) => {
-      paused = true; rec.disabled = true; box.className = 'cam live-settle';
-      tell(`Analyzing swing ${kept.length + skipped + 1}`, 'Set up your next ball');
-      const job = { id: newId(), file: blob, name: `Session swing ${kept.length + skipped + 1}`, view, source: 'live', batch, stick: liveStick, club, range: null, created: Date.now() };
+    const look = (s) => { box.className = `cam live-${s}${session ? ' session' : ''}`; };
+    const card = $('.lastshot');
+    // The last swing: tag it, throw it away, or bring it back. Undo lasts until the next swing or Done.
+    const paintLast = () => {
+      if (!card) return;
+      card.hidden = !last1;
+      if (!last1) return;
+      const { n, swing, state } = last1;
+      card.innerHTML = state === 'gone' ? `<p>Swing ${n} discarded</p><button class="toss" data-undo>Undo</button>`
+        : state === 'working' ? `<p>Analyzing swing ${n}</p><button class="toss" data-toss>Discard this swing</button>`
+        : `<p>Swing ${n}${last1.note ? `: ${esc(last1.note)}` : ''}</p>${shotButtons(swing)}<button class="toss" data-toss>Discard last swing</button>`;
+      $('[data-shot-id]', card)?.addEventListener('shot', (e) => { swing.shot = e.detail; });
+      $('[data-toss]', card)?.addEventListener('click', toss);
+      $('[data-undo]', card)?.addEventListener('click', undo);
+    };
+    const toss = async () => {
+      const l = last1; if (!l || l.state === 'gone') return;
+      M.voice.stop();
+      if (l.state === 'working') { l.state = 'gone'; analyzing.off = true; paintLast(); return; } // the analysis stops at its next frame
+      l.state = 'gone'; paintLast();
+      try { await S.deleteSwing(l.swing.id); } catch { l.state = 'saved'; paintLast(); return toast('That didn’t work. Try again.'); }
+      kept.splice(kept.indexOf(l.swing.id), 1); lastNote = ''; tally();
+    };
+    const undo = async () => {
+      const l = last1; if (!l || l.state !== 'gone') return;
+      if (!l.swing) { // thrown away before it was analyzed: analyze it now
+        if (paused && !analyzing?.off) return;
+        await analyzing?.ended; if (!on || last1 !== l || paused) return;
+        cam.unroll(); return another(l.blob, l.n);
+      }
+      l.state = 'saved'; paintLast();
+      if (!(await storeSwing(l.swing, l.track, l.blob).then(() => true, () => false))) { l.state = 'gone'; paintLast(); return toast('That didn’t work. Try again.'); }
+      kept.push(l.swing.id); tally(); toast(`Swing ${l.n} is back`);
+    };
+    const another = async (blob, again = 0) => {
+      const n = again || ++shots, mine = analyzing = { off: false }, before = told;
+      let ended; mine.ended = new Promise((r) => { ended = r; });
+      last1 = { n, blob, state: 'working', swing: null }; const l = last1; paintLast();
+      paused = true; rec.disabled = true; look('settle');
+      tell(`Analyzing swing ${n}`, 'Set up your next ball');
+      const job = { id: newId(), file: blob, name: `Session swing ${n}`, view, source: 'live', batch, stick: liveStick, club, range: null, created: Date.now() };
       S.putJob(job).catch(() => {});
       try {
         const model = await accuracy();
-        const res = await M.analyzeClip(blob, { view, hand, heightIn: prefs.heightIn, stick: liveStick, club, model, stopped: () => !on, step: (f) => { if (on) tell(`Analyzing swing ${kept.length + skipped + 1}`, `${Math.round(f * 100)}% · set up your next ball`); } });
-        if (!on) return;
+        const res = await M.analyzeClip(blob, { view, hand, heightIn: prefs.heightIn, stick: liveStick, club, model, stopped: () => !on || mine.off, step: (f) => { if (on && !mine.off) tell(`Analyzing swing ${n}`, `${Math.round(f * 100)}% · set up your next ball`); } });
+        if (!on) { if (mine.off) dropJob(job.id); return; }
         if (res.ok) {
           const swing = makeSwing(res, { view, source: 'live', prefs, batch, model });
-          await storeSwing(swing, res.track, blob); kept.push(swing.id); sound.done();
-          const p = res.priorities[0]; lastNote = p ? `last: ${checkById[p].label.toLowerCase()}` : 'last: nothing stood out';
-        } else { skipped++; sound.fail(); lastNote = `last: ${(res.problems.find((q) => q.blocking)?.title || 'not usable').toLowerCase()}`; }
-      } catch (e) { if (!on || e.stopped) return; skipped++; sound.fail(); lastNote = 'last: couldn’t be read'; }
+          await storeSwing(swing, res.track, blob);
+          if (mine.off) await S.deleteSwing(swing.id); // discarded in the last moment
+          else {
+            kept.push(swing.id); sound.done(); lastNote = '';
+            const call = callFor(swing, before), p = res.priorities[0];
+            Object.assign(l, { swing, track: res.track, state: 'saved', note: call.text || (p ? checkById[p].label.toLowerCase() : 'nothing stood out') }); paintLast();
+            if (call.text) setTimeout(() => { if (on && last1 === l && l.state === 'saved' && state !== 'swing') speak(call.text); }, sound.on() ? 650 : 0); // after the chime
+          }
+        } else if (!mine.off) { skipped++; sound.fail(); last1 = null; paintLast(); lastNote = `last: ${(res.problems.find((q) => q.blocking)?.title || 'not usable').toLowerCase()}`; }
+      } catch (e) {
+        if (!on) { if (mine.off) dropJob(job.id); return; } // a discarded swing isn't offered again on Home
+        if (!mine.off) { skipped++; sound.fail(); last1 = null; paintLast(); lastNote = 'last: couldn’t be read'; }
+      }
       if (on) dropJob(job.id); // finished, one way or the other. If the session was closed mid-way, Home can finish it.
       tally();
       if (!on) return;
-      watch?.reset(); state = ''; cam.roll(); rec.disabled = false; paused = false;
+      told = []; setup.reset();
+      watch?.reset(); state = ''; cam.roll(); rec.disabled = false; paused = false; ended();
     };
-    const finish = (blob) => (session ? another(blob) : go('working', { view, file: blob, source: 'live', stick: liveStick, club }, { keep: false }));
+    const finish = (blob) => (session ? another(blob) : go('working', { view, file: blob, source: 'live', stick: liveStick, club, told }, { keep: false }));
 
     // Alignment stick: turn on, tap its near and far ends on the picture, and every swing is measured against it.
     const sv = $('.stickview'), chip = $('#stk');
@@ -432,7 +507,7 @@ const SCREENS = {
     chip?.addEventListener('click', () => {
       if (marking) return;
       if (liveStick) { liveStick = null; setChip(); paintStick(); toast('Alignment measured against the camera’s line'); return; }
-      marking = true; const pts = [], layer = document.createElement('div'); layer.className = 'taplayer'; box.append(layer);
+      marking = true; if (card) card.hidden = true; const pts = [], layer = document.createElement('div'); layer.className = 'taplayer'; box.append(layer);
       let drag = -1, raf2 = 0;
       tell('Looking for your stick', 'Hold the phone still'); chip.textContent = 'Cancel';
       // The horizon: from the phone's tilt sensor if allowed, otherwise from the picture.
@@ -457,7 +532,7 @@ const SCREENS = {
         paintStick(pts); update();
         if (found?.found) tell('Found your stick', 'Check the dashed line sits on it, drag an end if not, then tap Use this stick');
       })();
-      const done = (ok) => { marking = false; layer.remove(); loupeAt = null; state = ''; chip.onclick = null; setChip(); paintStick(); if (ok) toast('Stick marked. Swing when ready'); };
+      const done = (ok) => { marking = false; paintLast(); setup.reset(); layer.remove(); loupeAt = null; state = ''; chip.onclick = null; setChip(); paintStick(); if (ok) toast('Stick marked. Swing when ready'); };
       const valid = () => pts.length === 2 && Number.isFinite(E.stickAim({ a: pts[0], b: pts[1], h: liveHorizon ?? 0.5 }, { width: aspect(), hand }));
       const update = () => {
         if (pts.length < 2) tell(pts.length ? 'Now tap the far end' : 'Tap the near end of your stick', pts.length ? 'Further down the line, higher in the picture' : 'The end closest to the camera');
@@ -481,25 +556,40 @@ const SCREENS = {
     $('#end')?.addEventListener('click', () => { const ids = kept.length; leave(); leave = null; if (ids) go('session', { batch }, { keep: false }); else back(); });
     $('#flip').addEventListener('click', async () => { facing = facing === 'user' ? 'environment' : 'user'; await start(); });
     rec.addEventListener('click', async () => {
-      M.unlockSound();
-      if (!manual) { manual = true; rec.classList.add('on'); rec.setAttribute('aria-label', 'Stop recording'); cam.startManual(); box.className = 'cam live-swing'; tell('Recording', 'Tap again when you’ve finished your swing'); setTimeout(() => { if (on && manual) rec.click(); }, 20000); }
+      unlockAudio();
+      if (!manual) { manual = true; M.voice.stop(); rec.classList.add('on'); rec.setAttribute('aria-label', 'Stop recording'); cam.startManual(); look('swing'); tell('Recording', 'Tap again when you’ve finished your swing'); setTimeout(() => { if (on && manual) rec.click(); }, 20000); }
       else { manual = false; rec.classList.remove('on'); rec.setAttribute('aria-label', 'Record by hand'); rec.disabled = true; tell('Got it'); const b = await cam.stopManual(); if (on) finish(b); }
     });
     try { tell('Getting ready', 'Loading swing detection'); await Pose.startPose(); } catch { tell('Auto-detect isn’t working', 'Use the red button to record'); return; }
     watch = new E.SwingWatcher(); const small = document.createElement('canvas');
     const SAY = { search: ['Step into the frame', 'Line up with the outline'], partial: ['Move back a little', 'Your head and feet need to be in view'], settle: ['Set up to the ball', 'Hold still for a moment'], ready: ['Swing when you’re ready'], swing: ['Recording'], done: ['Got it'] };
-    let last = 0, busy = 0;
+    let last = 0, busy = 0, shown = -1, frozen = 0, fixing = false;
     const loop = async (now) => {
       if (!on) return;
       raf = requestAnimationFrame(loop);
       if (manual || paused || marking || video.readyState < 2 || now - last < Math.max(45, busy * 1.6)) return; // leave the phone room to record smoothly
+      // The same picture again means the camera has frozen. Never judge it: a frozen golfer looks perfectly still.
+      if (video.currentTime === shown) {
+        frozen ||= now; wake();
+        if (now - frozen > 2500 && shown > 0 && !fixing) { fixing = true; tell('Restarting the camera'); await start(); watch.reset(); setup.reset(); state = ''; frozen = 0; fixing = false; }
+        return;
+      }
+      shown = video.currentTime; frozen = 0;
       last = now;
       const k = 480 / Math.max(video.videoWidth, video.videoHeight); small.width = video.videoWidth * k; small.height = video.videoHeight * k;
       small.getContext('2d').drawImage(video, 0, 0, small.width, small.height);
       const f = Pose.detect(small, small.width, small.height); busy = performance.now() - now;
       const s = watch.push(now / 1000, f?.p, small.width / small.height);
+      if (s === 'ready' && voiceOn()) { // still at the ball: say what's off, once, if it's clear
+        const said = setup.push(now / 1000, f?.p, f?.w, { width: small.width / small.height, stick: liveStick });
+        if (said?.call) { told = [...told, said.call.id]; tell(said.call.text, 'Swing when you’re ready'); speak(said.call.text); }
+        else if (said?.clear) { tell('Swing when you’re ready'); M.tone(880); }
+      }
       if (s === state) return;
-      state = s; tell(...SAY[s]); box.className = `cam live-${s}`; cam.hold(s === 'swing' || s === 'done');
+      if (state === 'ready') setup.lost();
+      if (s === 'search' || s === 'partial') { setup.reset(); told = []; }
+      if (s === 'swing') M.voice.stop(); // never talk through a swing
+      state = s; tell(...SAY[s]); look(s); cam.hold(s === 'swing' || s === 'done');
       if (s === 'ready') M.tone(880);
       if (s === 'done') {
         M.tone(660, 990); rec.disabled = true;
@@ -540,6 +630,10 @@ const SCREENS = {
     if (!live()) return;
     if (!result.ok) { sound.fail(); return go('refused', { ...arg, result }, { keep: false }); }
     sound.done();
+    if (source === 'live' && voiceOn()) {
+      const call = callFor({ ...result, view }, arg.told);
+      if (call.text) setTimeout(() => M.voice.say(call.text), sound.on() ? 650 : 0); // after the chime
+    }
     await finishSwing(result, { view, source, file, prefs, clip: range || null, model });
   },
 
@@ -658,8 +752,8 @@ const SCREENS = {
       ${sum.tempo ? `<h2>Tempo</h2><p><strong style="font-size:22px">${sum.tempo.median.toFixed(1)} to 1</strong> <span class="mute">typical${Number.isFinite(sum.tempo.spread) ? `, varies by ${sum.tempo.spread.toFixed(1)}` : ''}</span></p>` : ''}
       ${rows.length ? `<h2>Across the session</h2><p class="mute small">The typical value, and how much it changed from swing to swing (the middle half of your swings).</p><table style="margin-top:8px"><thead><tr><th>Check</th><th>Typical</th><th>Varies</th></tr></thead><tbody>${rows.map((c) => `<tr><td>${c.check.label}<small>${E.POSITION_NAMES[c.check.position]}, target ${formatRange(c.check)}</small></td><td class="t-${T.offTarget(c.check, c.median) ? (T.offTarget(c.check, c.median) > c.check.margin ? 'issue' : 'work') : 'good'}">${formatValue(c.check, c.median)}</td><td class="mute">${Number.isFinite(c.spread) ? (c.check.aim ? `${Math.round(c.spread)}°` : formatValue({ ...c.check, aim: false, signed: false }, c.spread).replace(/^[+−]/, '')) : '–'}</td></tr>`).join('')}</tbody></table>` : ''}
       ${swings.some((q) => q.view === 'dtl') ? `<h2>Alignment</h2><p class="mute small">${swings.some((q) => q.stick) ? 'An alignment stick is marked for this session.' : 'Had a stick down? Mark it once and every swing’s alignment is measured against it.'}</p><div class="stack" style="margin-top:10px"><button class="second" data-go="stick" data-arg='${JSON.stringify({ id: swings.find((q) => q.view === 'dtl').id, all: true })}'>${swings.some((q) => q.stick) ? 'Change the alignment stick' : 'Mark your alignment stick'}</button></div>` : ''}
-      <h2>Swings</h2>${swingRows(swings)}
-      <div class="stack"><button class="second" data-go="trends" data-arg='${JSON.stringify({ view: swings[0].view })}'>See your trends</button></div>`;
+      <h2>Swings</h2><p class="mute small">Tag your good and bad shots to see what differs between them.</p>${swingRows(swings, null, true)}
+      <div class="stack"><button class="second" data-go="trends" data-arg='${JSON.stringify({ view: swings[0].view })}'>See your trends</button><button class="second" data-go="shots" data-arg='${JSON.stringify({ view: swings[0].view, club: swings[0].club || 'iron' })}'>Good shots vs. bad shots</button></div>`;
   },
 
   refused({ view, file, source, range, result }) {
@@ -688,6 +782,7 @@ const SCREENS = {
     app.innerHTML = `<div class="bar">${up}<strong>${VIEW[s.view]}${s.club === 'driver' ? ' · Driver' : ''}</strong><button id="del" class="danger" aria-label="Delete this swing">${icon('trash')}</button></div>
       <h1>${pr.length ? (pr.length === 1 ? 'One thing to work on' : `${['', '', 'Two', 'Three'][pr.length]} things to work on`) : 'Nothing stands out'}</h1>
       <p class="mute" style="margin-top:6px">${when(s.date)}</p>
+      <div class="shotrow"><span>How was the shot?</span>${shotButtons(s)}</div>
       ${focusRow(s)}
       ${pr.length ? `<ol class="prio" style="margin-top:18px">${pr.map(([c, r], i) => `<li><button class="head" data-check="${c.id}"><span class="n">${i + 1}</span><span class="name">${c.label}</span><span class="v t-${r.status}">${formatValue(c, r.value)}</span><span class="where">${E.POSITION_NAMES[c.position]}, target ${formatRange(c)}</span></button>${gauge(c, r)}<p>${verdict(c, r)}</p><button class="text" data-check="${c.id}">How to fix it</button></li>`).join('')}</ol>`
     : '<p class="lede">Every reading we could trust is inside its range. Check each position for the details, or film the other angle.</p>'}
@@ -716,6 +811,7 @@ const SCREENS = {
       <div class="stage" style="--aspect:${s.width}"><div class="box"><img alt="" src="${s.thumbs[position || 'address']}"><canvas></canvas></div><span class="now"></span><button class="unzoom" id="unzoom" hidden aria-label="Zoom out">1×</button></div>
       <div class="scrub" role="slider" tabindex="0" aria-label="Frame">${E.POSITIONS.map((p) => `<i data-p="${p}"></i>`).join('')}<b></b></div>
       <div class="play"><span class="frame"></span><button id="prev" aria-label="Back one frame">${icon('prev')}</button><button class="go" aria-label="Play in slow motion">${icon('play')}</button><button id="next" aria-label="Forward one frame">${icon('next')}</button><button class="speed" aria-label="Playback speed"></button></div>
+      ${blob ? '' : '<p class="mute small" style="margin-top:10px">This swing’s video was removed or didn’t fit on the phone. The key frames, skeleton and results are still here.</p>'}
       <div id="chips" class="chips" aria-label="Checks shown on the video"></div>
       <div id="fix"></div>
       <div style="margin-top:14px">${strip(s)}</div>
@@ -795,8 +891,12 @@ const SCREENS = {
         const onBall = ['address', 'impact'].includes(guide.position) && guide.ball;
         if (t <= TRUE_TIMES.follow) guide.club = { ...guide.club, from: at, to: onBall ? guide.ball : [guide.club.to[0] + dx, guide.club.to[1] + dy] };
       }
+      if (!blob) { // no video: the key frame stills, and the skeleton on every frame in between
+        const at = E.POSITIONS.find((p) => (s.thumbAt?.[p] ?? s.pos[p]) === i), im = $('.stage img');
+        if (im) { im.style.visibility = at ? '' : 'hidden'; if (at && im.dataset.p !== at) { im.dataset.p = at; im.src = s.thumbs[at]; } }
+      }
       const base = { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: lineUnit(), perIn };
-      drawOverlay(x, { ...base, ...layers, guide, pathShown: path, model: (layers.club || path) && model ? { back: model.back, down: model.down, t: model.timeOf(i), now: model.at(model.timeOf(i)) } : null });
+      drawOverlay(x, { ...base, ...layers, skeleton: layers.skeleton || !blob, guide, pathShown: path, model: (layers.club || path) && model ? { back: model.back, down: model.down, t: model.timeOf(i), now: model.at(model.timeOf(i)) } : null });
       for (const { r, c } of shown) drawOverlay(x, { ...base, focus: c, status: stOf(r) }); // each selected check in its result color
       // Every check that's on, from any position, as a chip you can turn off from here.
       const all = s.results.filter((r) => kept.has(r.id) && checkById[r.id]);
@@ -830,9 +930,11 @@ const SCREENS = {
       const can = E.movePosition(s.pos, pos, i, track.length);
       box2.innerHTML = can ? `<div class="fix"><span>Move ${E.POSITION_NAMES[pos].toLowerCase()} to this frame?</span><button>Set as ${E.POSITION_NAMES[pos].toLowerCase()}</button></div>` : '';
       $('button', box2)?.addEventListener('click', async () => {
+        const was = s.pos[pos];
         s.pos = can; s.corrected = { ...s.corrected, [pos]: true };
         Object.assign(s, remeasure(s, track));
-        if (clip) s.thumbs = { ...s.thumbs, [pos]: await M.still(clip.video, track[i].t) };
+        if (clip) { s.thumbs = { ...s.thumbs, [pos]: await M.still(clip.video, track[i].t) }; if (s.thumbAt) delete s.thumbAt[pos]; }
+        else s.thumbAt = { ...s.thumbAt, [pos]: s.thumbAt?.[pos] ?? was }; // the still belongs to the old frame
         await S.saveSwing(s); refreshStrip(); ticks(); choose(pos, false); toast(`${E.POSITION_NAMES[pos]} moved. Numbers updated.`);
       });
     }
@@ -871,6 +973,7 @@ const SCREENS = {
     }
     function stop() { if (!playing) return; playing = false; cancelAnimationFrame(raf); clip?.video.pause(); $('.go').innerHTML = icon('play'); $('.go').setAttribute('aria-label', 'Play in slow motion'); }
     async function play() {
+      if (!blob) return toast('This video isn’t on the phone any more. Step through the frames instead');
       if (!clip) return toast('The video is still opening');
       const a = s.pos.address, z = s.pos.finish;
       if (i < a - 2 || i >= z) { i = a; await M.seek(clip.video, track[a].t); }
@@ -1190,6 +1293,27 @@ const SCREENS = {
     $$('[data-ex]').forEach((b) => b.addEventListener('click', () => go('timeline', { id: b.dataset.ex, position: b.dataset.pos, check: b.dataset.check })));
   },
 
+  // What differs between the shots you tagged good and the ones you tagged bad.
+  async shots({ view = 'dtl', club = 'iron' } = {}, live) {
+    const every = await S.listSwings();
+    if (!live()) return;
+    const d = T.shotDifferences(every, { view, club }), need = T.SHOTS_NEEDED;
+    const what = `${VIEW[view].toLowerCase()} ${CLUBS[club].toLowerCase()} swings`;
+    app.innerHTML = `${bar()}<h1>Good shots vs. bad shots</h1>
+      <div class="choice" style="margin-top:16px" id="sc">${Object.entries(CLUBS).map(([k, t]) => `<button data-v="${k}" aria-pressed="${k === club}">${t}</button>`).join('')}</div>
+      <div class="choice" id="sv">${[['face', 'Face-on'], ['dtl', 'Down the line']].map(([v, t]) => `<button data-v="${v}" aria-pressed="${v === view}">${t}</button>`).join('')}</div>
+      <p style="margin-top:16px"><strong>${d.good} good, ${d.bad} bad</strong> <span class="mute">tagged so far</span></p>
+      ${!d.enough ? `<p class="lede">Too early to compare. This needs at least ${need} good and ${need} bad ${what}, because a few swings can differ by luck. Tag shots on each swing’s results, in a session’s list, or in hands-free mode.</p>`
+    : !d.compared ? `<p class="lede">You’ve tagged enough shots, but no reading was clear in ${need} of each. Filming closer usually fixes that.</p>`
+    : !d.items.length ? '<p class="lede">No reading differs by more than your normal swing-to-swing variation. What separates these shots may be something SwingLab can’t see, like the clubface.</p>'
+    : `<p class="lede">These readings were different on your good shots, by more than they normally vary.</p>
+        <table style="margin-top:12px"><thead><tr><th>Typical reading</th><th>Good</th><th>Bad</th></tr></thead><tbody>${d.items.map((it) => { const c = checkFor(it.id, club); return `<tr><td>${c.label} ${IN[c.position]}<small>Target ${formatRange(c)}. ${it.nGood} good, ${it.nBad} bad</small></td><td>${formatValue(c, it.good)}</td><td>${formatValue(c, it.bad)}</td></tr>`; }).join('')}</tbody></table>
+        <p class="mute small" style="margin-top:12px">A difference isn’t proof of a cause. It can also come from filming on different days or from a different spot.</p>`}
+      <p class="mute small" style="margin-top:16px">Only readings SwingLab was reasonably sure of are compared. Alignment is compared only between swings with a marked stick.</p>`;
+    $$('#sc button').forEach((b) => b.addEventListener('click', () => go('shots', { view, club: b.dataset.v }, { keep: false })));
+    $$('#sv button').forEach((b) => b.addEventListener('click', () => go('shots', { view: b.dataset.v, club }, { keep: false })));
+  },
+
   async trends(arg = {}, live) {
     let { view = null, metric = null, span = 90, club = null } = arg;
     const every = await S.listSwings();
@@ -1200,7 +1324,7 @@ const SCREENS = {
     const since = span ? Date.now() - span * 864e5 : 0, mine = all.filter((s) => s.view === view), inSpan = mine.filter((s) => s.date >= since);
     const days = new Set(mine.map((s) => T.dayKey(s.date))).size;
     const head = `<h1>Trends</h1>
-      <div class="stack" style="margin-top:12px"><button class="second" data-go="focus" data-arg='${JSON.stringify({ club: club || 'iron' })}'>What to work on: biggest misses and drills</button></div>
+      <div class="stack" style="margin-top:12px"><button class="second" data-go="focus" data-arg='${JSON.stringify({ club: club || 'iron' })}'>What to work on: biggest misses and drills</button><button class="second" data-go="shots" data-arg='${JSON.stringify({ view, club: club || 'iron' })}'>Good shots vs. bad shots</button></div>
       <div class="choice" style="margin-top:16px" id="tc">${Object.entries(CLUBS).map(([k, t]) => `<button data-v="${k}" aria-pressed="${k === club}">${t}</button>`).join('')}</div>
       <div class="choice" id="tv">${[['face', 'Face-on'], ['dtl', 'Down the line']].map(([v, t]) => `<button data-v="${v}" aria-pressed="${v === view}">${t}</button>`).join('')}</div>`;
     if (mine.length < 2) {
@@ -1258,25 +1382,33 @@ const SCREENS = {
     if (metric && arg?.metric) open(metric, true);
   },
 
-  async settings(_, live) {
+  async settings({ advanced = false } = {}, live) {
     const s = S.settings.read(), [mb, swings, heavy] = await Promise.all([S.space(), S.listSwings(), Pose.heavyReady()]);
     if (!live()) return;
     const high = s.accuracy !== 'standard' && heavy;
     app.innerHTML = `<h1>Settings</h1>${profile(s)}
+      <h2>Your data</h2><p class="mute">${swings.length} ${swings.length === 1 ? 'swing' : 'swings'} on this phone${mb ? `, using about ${mb < 1000 ? `${Math.round(mb)} MB` : `${(mb / 1000).toFixed(1)} GB`} with the app` : ''}. Deleting the SwingLab icon deletes them too, so save a backup now and then.</p>
+      <div class="stack" style="margin-top:14px"><button class="second" id="save" ${swings.length ? '' : 'disabled'}>Save a backup</button><label class="second">Restore a backup<input type="file" id="load"></label></div>
+      <div class="stack" style="margin-top:12px"><button class="second" data-go="cleanup" ${swings.length ? '' : 'disabled'}>Free up space</button></div>
+      <h2>Voice</h2><p class="mute">On the live camera, says what’s clearly off in your setup, and the biggest miss after each swing. It stays quiet when it isn’t sure. Uses the voice already on your phone.</p>
+      ${M.voice.supported ? `<div class="choice" id="vo" style="margin-top:12px"><button data-v="on" aria-pressed="${s.voice !== false}">Voice on</button><button data-v="off" aria-pressed="${s.voice === false}">Off</button></div>
+      <div class="stack" style="margin-top:8px"><button class="second" id="vtest">Test the voice</button></div>
+      <h3 style="margin-top:18px">Hip and posture calls, down the line</h3><p class="mute small" style="margin-top:4px">Off until you’ve checked them. These readings may be biased by the tracking. Analyze a tour player’s down-the-line swing first: if it isn’t flagged for hip depth, early extension or posture, turn them on.</p>
+      <div class="choice" id="vb" style="margin-top:8px"><button data-v="on" aria-pressed="${s.voiceBody === true}">On</button><button data-v="off" aria-pressed="${s.voiceBody !== true}">Off</button></div>` : '<p class="small" style="margin-top:8px">This browser can’t speak, so you’ll hear chimes only.</p>'}
+      <h2>Sound</h2><p class="mute">A chime when an analysis finishes, so you can set up your next shot without watching the screen. Take the phone off silent to hear it.</p>
+      <div class="choice" id="snd" style="margin-top:12px"><button data-v="on" aria-pressed="${s.sound !== false}">Chime on</button><button data-v="off" aria-pressed="${s.sound === false}">Off</button></div>
+      <div class="stack" style="margin-top:8px"><button class="second" id="test">Test the sound</button></div>
+      <h2>What SwingLab can’t see</h2><p class="mute">It tracks your body, not the club or ball. It won’t report clubface, club path, shaft lean, wrist angles, ball flight or ground pressure. Turn angles are estimates, and impact is worked out from your hands. Treat it as a second pair of eyes, not a replacement for a coach.</p>
+      <h2>Privacy</h2><p class="mute">Videos and results never leave this phone. The only thing SwingLab ever downloads is the app and its pose model.</p>
+      <details class="keybox adv" id="adv" ${advanced ? 'open' : ''}><summary>Advanced</summary>
       <h2>Tracking accuracy</h2><p class="mute">High accuracy uses a larger tracking model and reads every frame of the swing. It’s better at finding your joints when you’re small in the picture or partly hidden. Analysis takes about twice as long.</p>
       <div class="choice" id="acc" style="margin-top:12px"><button data-v="high" aria-pressed="${high}">High accuracy</button><button data-v="standard" aria-pressed="${!high}">Standard</button></div>
       <p class="mute small" id="accnote" role="status">${heavy ? (high ? 'Recommended. The high-accuracy model is on this phone.' : 'The high-accuracy model is on this phone, ready when you want it.') : `High accuracy needs a one-time ${Pose.HEAVY_MB} MB download. Best on Wi-Fi.`}</p>
       <div class="meter" id="accbar" hidden><i></i></div>
-      <h2>Your data</h2><p class="mute">${swings.length} ${swings.length === 1 ? 'swing' : 'swings'} on this phone${mb ? `, using about ${mb < 1000 ? `${Math.round(mb)} MB` : `${(mb / 1000).toFixed(1)} GB`} with the app` : ''}. Deleting the SwingLab icon deletes them too, so save a backup now and then.</p>
-      <div class="stack" style="margin-top:14px"><button class="second" id="save" ${swings.length ? '' : 'disabled'}>Save a backup</button><label class="second">Restore a backup<input type="file" id="load"></label></div>
-      <h2>Sound</h2><p class="mute">A chime when an analysis finishes, so you can set up your next shot without watching the screen. Take the phone off silent to hear it.</p>
-      <div class="choice" id="snd" style="margin-top:12px"><button data-v="on" aria-pressed="${s.sound !== false}">Chime on</button><button data-v="off" aria-pressed="${s.sound === false}">Off</button></div>
-      <div class="stack" style="margin-top:8px"><button class="second" id="test">Test the sound</button></div>
       <h2>Help improve detection</h2><p class="mute">Shares the joint positions SwingLab found in each swing, plus its results, but no videos. Attach the file in your chat with Claude to tune detection on your real swings.</p>
       <div class="stack" style="margin-top:14px"><button class="second" id="data" ${swings.length ? '' : 'disabled'}>Share swing data</button></div>
       <h2>Phone check</h2><p class="mute">Tests what your camera and videos can really do in SwingLab. Run it once, on your phone.</p><div class="stack" style="margin-top:14px"><button class="second" data-go="check">Run the phone check</button></div>
-      <h2>What SwingLab can’t see</h2><p class="mute">It tracks your body, not the club or ball. It won’t report clubface, club path, shaft lean, wrist angles, ball flight or ground pressure. Turn angles are estimates, and impact is worked out from your hands. Treat it as a second pair of eyes, not a replacement for a coach.</p>
-      <h2>Privacy</h2><p class="mute">Videos and results never leave this phone. The only thing SwingLab ever downloads is the app and its pose model.</p>
+      </details>
       <p class="mute small" style="margin-top:24px">Version ${VERSION}</p><button class="text" id="update">Check for an app update</button>`;
     wireProfile();
     $$('#acc button').forEach((b) => b.addEventListener('click', async () => {
@@ -1297,6 +1429,10 @@ const SCREENS = {
       note.textContent = 'High accuracy is on for new analyses.';
     }));
     $$('#snd button').forEach((b) => b.addEventListener('click', () => { S.settings.write({ sound: b.dataset.v === 'on' }); $$('#snd button').forEach((k) => k.setAttribute('aria-pressed', k === b)); if (b.dataset.v === 'on') { M.unlockSound(); sound.done(); } }));
+    const pick = (id, key) => $$(`#${id} button`).forEach((b) => b.addEventListener('click', () => { S.settings.write({ [key]: b.dataset.v === 'on' }); $$(`#${id} button`).forEach((k) => k.setAttribute('aria-pressed', k === b)); if (key === 'voice' && b.dataset.v === 'off') M.voice.stop(); }));
+    pick('vo', 'voice'); pick('vb', 'voiceBody');
+    $('#vtest')?.addEventListener('click', async () => { if (!(await M.voice.say('Drop to your pocket'))) toast('The voice didn’t play. Check the silent switch and volume, then try again'); });
+    if (advanced) $('#adv').scrollIntoView();
     $('#test').addEventListener('click', () => { M.unlockSound(); M.tone(660, 880, 1320); toast('If you heard nothing, check the silent switch and volume'); });
     $('#data').addEventListener('click', async (e) => {
       const b = e.currentTarget; b.disabled = true; b.textContent = 'Preparing';
@@ -1320,6 +1456,31 @@ const SCREENS = {
       const reg = await navigator.serviceWorker?.getRegistration(); if (!reg) return location.reload();
       try { await reg.update(); } catch { return toast('No connection, so it couldn’t check'); }
       if (reg.installing || reg.waiting) { toast('Updating'); setTimeout(() => location.reload(), 2500); } else toast('You have the latest version');
+    });
+  },
+
+  // Delete old videos, keep everything worked out from them.
+  async cleanup({ days = 30 } = {}, live) {
+    app.innerHTML = `${bar('Free up space')}<p class="mute">Adding up your videos</p>`;
+    const [swings, videos] = await Promise.all([S.listSwings(), S.listVideos()]);
+    if (!live()) return;
+    const mb = (b) => (b < 1e6 && b ? 'under 1 MB' : b < 1e9 ? `${Math.round(b / 1e6)} MB` : `${(b / 1e9).toFixed(1)} GB`), all = videos.reduce((n, v) => n + v.size, 0);
+    const AGES = [[14, '2 weeks'], [30, '1 month'], [90, '3 months']], plan = S.pickOldVideos(swings, videos, days), age = AGES.find((a) => a[0] === days)[1];
+    const count = `${plan.keys.length} ${plan.keys.length === 1 ? 'video' : 'videos'}`;
+    app.innerHTML = `${bar()}<h1>Free up space</h1>
+      <p class="lede">Your videos take up ${mb(all)}. Deleting old ones keeps the results, key frames, skeleton and trends. You lose video playback for those swings.</p>
+      <h2>Delete videos analyzed more than this long ago</h2><div class="choice" id="age">${AGES.map(([d, t]) => `<button data-v="${d}" aria-pressed="${d === days}">${t}</button>`).join('')}</div>
+      <p style="margin-top:18px">${plan.keys.length ? `<strong style="font-size:24px">Frees ${mb(plan.bytes)}</strong><br><span class="mute">${count}, covering ${plan.swings} ${plan.swings === 1 ? 'swing' : 'swings'}.</span>` : `<span class="mute">No videos were analyzed more than ${age} ago.</span>`}</p>
+      <div class="stack"><button class="main" id="wipe" ${plan.keys.length ? '' : 'disabled'}>Delete ${plan.keys.length ? count : 'videos'}</button><button class="second" data-go="settings">Back to Settings</button></div>
+      <p class="mute small" style="margin-top:14px">Want to keep the videos somewhere? Save a backup in Settings first.</p>`;
+    $$('#age button').forEach((b) => b.addEventListener('click', () => go('cleanup', { days: +b.dataset.v }, { keep: false })));
+    $('#wipe').addEventListener('click', () => {
+      openSheet(`<h1>Delete ${count}?</h1><p class="lede">This frees ${mb(plan.bytes)} and can’t be undone. Results and key frames for ${plan.swings === 1 ? 'the swing' : `all ${plan.swings} swings`} are kept.</p><div class="stack"><button class="main" id="yes">Delete ${count}</button><button class="second" data-close>Cancel</button></div>`);
+      $('#yes', sheet).addEventListener('click', async (e) => {
+        e.currentTarget.disabled = true;
+        try { await S.deleteVideos(plan.keys); } catch { closeSheet(); return toast('That didn’t work. Nothing was deleted.'); }
+        closeSheet(); await go('cleanup', { days }, { keep: false }); toast(`Freed ${mb(plan.bytes)}`);
+      });
     });
   },
 
@@ -1397,10 +1558,10 @@ function groupedRows(list, max = Infinity) {
     return `<li><button class="row" data-go="session" data-arg='${JSON.stringify({ batch: it.batch })}'><img alt="" src="${first.thumbs.top}"><span class="grow"><strong>Session · ${sw.length} ${sw.length === 1 ? 'swing' : 'swings'}</strong><span>${VIEW[first.view]}, ${when(first.date)}</span><span>${top ? `Came up most: ${checkById[top.id].label.toLowerCase()} ${IN[checkById[top.id].position]}` : 'Nothing stood out'}</span></span>${icon('chevron')}</button></li>`;
   }).join('')}</ul>`;
 }
-function swingRows(list, chosen) {
+function swingRows(list, chosen, tags = false) {
   return `<ul class="rows">${list.map((s) => {
     const c = checkById[s.priorities[0]];
-    return `<li><button class="row" data-id="${s.id}" ${chosen ? `aria-pressed="${chosen.includes(s.id)}"` : `data-go="results" data-arg='${JSON.stringify({ id: s.id })}'`}><img alt="" src="${s.thumbs.top}"><span class="grow"><strong>${VIEW[s.view]}${s.club === 'driver' ? ' · Driver' : ''}</strong><span>${when(s.date)}</span><span>${c ? `${c.label} ${IN[c.position]}` : 'Nothing stood out'}</span></span>${chosen ? '' : icon('chevron')}</button></li>`;
+    return `<li${tags ? ' class="tagged"' : ''}><button class="row" data-id="${s.id}" ${chosen ? `aria-pressed="${chosen.includes(s.id)}"` : `data-go="results" data-arg='${JSON.stringify({ id: s.id })}'`}><img alt="" src="${s.thumbs.top}"><span class="grow"><strong>${VIEW[s.view]}${s.club === 'driver' ? ' · Driver' : ''}</strong><span>${when(s.date)}</span><span>${c ? `${c.label} ${IN[c.position]}` : 'Nothing stood out'}${!tags && s.shot ? ` · ${s.shot === 'good' ? 'Good' : 'Bad'} shot` : ''}</span></span>${chosen || tags ? '' : icon('chevron')}</button>${tags ? shotButtons(s, 'mini') : ''}</li>`;
   }).join('')}</ul>`;
 }
 

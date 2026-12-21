@@ -1,0 +1,191 @@
+// What SwingLab says out loud, and when it keeps quiet. Pure logic: no sound and no screen, so it can be tested.
+//
+// A wrong call is worse than silence, so the bar here is higher than on screen: a reading must be one the app is
+// reasonably sure of AND well outside its target, not just over the line.
+
+import { checkFor } from './checks.js';
+import { makeContext, confidenceLevel, judge, legLength, dist, median, roles, POSITIONS } from './engine.js';
+
+/** How far outside the target counts as a clear miss, in the check's own margins. */
+export const CLEAR = 0.5;
+/** Body lines lean on estimated depth, so they need to be further off before they're called. */
+export const CLEAR_AIM = 1;
+/** "Good swing" needs at least this share of the swing's checks read with confidence. */
+export const ENOUGH = 0.7;
+
+// Hip depth and posture, seen down the line, haven't been checked against a known good swing. In testing the hips
+// read about 5 in toward the ball at the top every time, which could be the pose model rather than the golfer. They're
+// never spoken, and never called good either, unless they've been switched on in Settings.
+const UNPROVEN = new Set(['thrust', 'posture-back', 'posture-down']);
+export const unproven = (c) => c.view === 'dtl' && UNPROVEN.has(c.family);
+
+// One short swing thought per miss and direction. A check that isn't listed is never spoken: turn, tilt and X-Factor
+// are rough estimates from one camera.
+export const CUES = {
+  'f-spine': { low: 'Tilt back a little', high: 'Stand more centered' },
+  'f-stance': { low: 'Widen your stance', high: 'Narrow your stance' },
+  'f-takehead': { low: 'Quiet head going back', high: 'Quiet head going back' },
+  'f-takearm': { low: 'Long lead arm going back' },
+  'f-sway': { low: 'Turn, don’t sway', high: 'Load your trail side' },
+  'f-topsway': { low: 'Turn, don’t sway', high: 'Load your trail side' },
+  'f-toparm': { low: 'Long lead arm at the top' },
+  'f-lead': { low: 'Hips start first', high: 'Don’t lunge' },
+  'f-downhip': { low: 'Shift to your lead side', high: 'Turn, don’t slide' },
+  'f-downhead': { low: 'Don’t hang back', high: 'Head behind the ball' },
+  'f-impacthip': { low: 'Shift to your lead side', high: 'Turn, don’t slide' },
+  'f-impacthead': { low: 'Don’t hang back', high: 'Head behind the ball' },
+  'f-impactarm': { low: 'Long arms through the ball' },
+  'f-lift': { low: 'Stay tall through the ball', high: 'Stay down through the ball' },
+  'f-extend': { low: 'Extend through the ball' },
+  'f-finish': { low: 'Finish on your lead foot', high: 'Finish in balance' },
+  'd-bend': { low: 'Bend more from your hips', high: 'Stand a little taller' },
+  'd-knee': { low: 'Soften your knees', high: 'Less knee bend' },
+  'd-feet': { low: 'Square your feet', high: 'Square your feet' },
+  'd-hips': { low: 'Square your hips', high: 'Square your hips' },
+  'd-shoulders': { low: 'Square your shoulders', high: 'Square your shoulders' },
+  'd-takehands': { low: 'Hands out going back', high: 'Hands in going back' },
+  'd-takepost': { low: 'Stay in your posture', high: 'Keep your chest up' },
+  'd-backposture': { low: 'Stay in your posture', high: 'Keep your chest up' },
+  'd-topposture': { low: 'Stay in your posture', high: 'Keep your chest up' },
+  'd-backplane': { low: 'Hands higher going back', high: 'Turn more, lift less' },
+  'd-topplane': { low: 'Hands higher at the top', high: 'Turn more, lift less' },
+  'd-topthrust': { low: 'Don’t rock back', high: 'Hips back' },
+  'd-path': { low: 'Hands in front of you', high: 'Drop to your pocket' },
+  'd-pocket': { low: 'Hands in front of you', high: 'Drop to your pocket' },
+  'd-ott': { low: 'Hands in front of you', high: 'Drop to your pocket' },
+  'd-downthrust': { low: 'Don’t rock back', high: 'Hips back' },
+  'd-impactposture': { low: 'Stay in your posture', high: 'Keep your chest up' },
+  'd-early': { low: 'Don’t rock back', high: 'Hips back' },
+  'd-follow': { low: 'Stay down through the ball', high: 'Turn up and through' },
+  'd-balance': { low: 'Hold your finish', high: 'Hold your finish' },
+};
+
+// Before the swing it says what's off, not a swing thought.
+export const SETUP_CALLS = {
+  'f-stance': { low: 'Stance narrow', high: 'Stance wide' },
+  'f-spine': { low: 'Leaning toward the target', high: 'Leaning too far back' },
+  'd-shoulders': { low: 'Shoulders closed', high: 'Shoulders open' },
+  'd-hips': { low: 'Hips closed', high: 'Hips open' },
+  'd-feet': { low: 'Feet closed', high: 'Feet open' },
+  'd-bend': { low: 'Standing too tall', high: 'Bent over too far' },
+  'd-knee': { low: 'Knees too straight', high: 'Knees too bent' },
+};
+
+export const clearMiss = (c, r) => r.status !== 'good' && r.level !== 'low' && r.severity >= (c.aim ? CLEAR_AIM : CLEAR);
+
+/**
+ * What to say after a swing: { kind: 'miss', id, side, text }, { kind: 'good', text } or { kind: 'quiet' }.
+ * swing: { results, view, club, stick }.
+ * told: ids the setup check already called on this swing. body: speak hip depth and posture too.
+ */
+export function spokenCall({ results, view, club = 'iron', stick = null }, { told = [], body = false } = {}) {
+  const quiet = { kind: 'quiet' }, misses = [], swingPart = [];
+  let blocked = false;
+  for (const r of results) {
+    const c = checkFor(r.id, club);
+    if (!c || c.view !== view) continue;
+    if (c.aim && !stick) continue; // without a stick, these depend on exactly where the phone sits
+    if (r.position !== 'address' && CUES[r.id]) swingPart.push(r);
+    if (!clearMiss(c, r)) continue;
+    const text = CUES[r.id]?.[r.side];
+    if (!text || told.includes(r.id) || (unproven(c) && !body)) { blocked = true; continue; } // off, but not for saying
+    misses.push({ id: r.id, side: r.side, text, score: Math.min(r.severity, 2.5) * c.weight * r.conf * (1.16 - 0.02 * POSITIONS.indexOf(r.position)) });
+  }
+  if (misses.length) {
+    const { id, side, text } = misses.sort((a, b) => b.score - a.score)[0];
+    return { kind: 'miss', id, side, text };
+  }
+  if (blocked) return quiet;
+  // Nothing clearly missed. Only call it good if enough of the swing was seen, the downswing and impact included.
+  const sure = swingPart.filter((r) => r.level !== 'low');
+  const seen = (p) => sure.some((r) => r.position === p);
+  if (!seen('downswing') || !seen('impact') || sure.length < swingPart.length * ENOUGH) return quiet;
+  return { kind: 'good', text: 'Good swing' };
+}
+
+// ───────────── before the swing ─────────────
+
+const STILL_FOR = 0.8, FRESH = 0.35; // seconds of stillness to read, and the longest gap allowed inside them
+const middle = (xs) => { const s = [...xs].sort((a, b) => a - b), q = (f) => s[Math.round(f * (s.length - 1))]; return q(0.9) - q(0.1); };
+
+/**
+ * One setup reading from about a second of standing still. frames: [{ t, p, w }].
+ * Returns { ready: false } while it can't tell (not still, not in a golf stance), otherwise { ready: true, call }.
+ * call is null when nothing is clearly off.
+ */
+export function readSetup(frames, { view, hand = 'right', heightIn = 70, width = 9 / 16, stick = null, club = 'iron' }) {
+  const no = { ready: false, call: null };
+  if (frames.length < 6) return no;
+  const L = legLength(frames), R = roles(hand);
+  if (!L || L < 0.1) return no; // too small in the picture to judge a setup
+  // Feet, hips, head and hands all still. Hands alone settle before the feet do.
+  const drift = (j) => { const x = middle(frames.map((f) => f.p[j][0])), y = middle(frames.map((f) => f.p[j][1])); return Math.hypot(x, y) / L; };
+  if ([R.nose, R.LAn, R.TAn, R.LHip, R.THip].some((j) => drift(j) > 0.05)) return no;
+  if (Math.min(drift(R.LWr), drift(R.TWr)) > 0.05) return no;
+  // One steady picture: the middle of each joint over the window.
+  const n = frames[0].p.length, avg = (key) => (frames.every((f) => f[key]) ? [...Array(n).keys()].map((j) => [0, 1, 2].map((k) => median(frames.map((f) => f[key][j][k])))) : null);
+  const p = avg('p'), w = avg('w'), at = (j) => p[R[j]];
+  const sign = hand === 'left' ? -1 : 1;
+  // Is this a golf stance at all, and from the angle chosen? Standing and chatting must never get a call.
+  const across = Math.abs(at('LSh')[0] - at('TSh')[0]) / L;
+  if (view === 'face' ? across < 0.3 : across > 0.3) return no;
+  const both = Math.min(at('LWr')[2], at('TWr')[2]) > 0.4;
+  if (both && dist(at('LWr'), at('TWr')) / L > 0.35) return no; // hands apart: not holding the club yet
+  if (view === 'face' && !both) return no;
+  if (view === 'dtl') { // hands hang well in front of the hips once you've bent to the ball
+    const grip = at('LWr')[2] >= at('TWr')[2] ? at('LWr') : at('TWr');
+    if (((grip[0] - (at('LHip')[0] + at('THip')[0]) / 2) * sign) / L < 0.22) return no;
+  }
+  const soft = L < 0.2 ? 0.8 : 1, found = [];
+  const track = frames.map((f) => ({ t: f.t, p: f.p, w: f.w }));
+  for (const id of Object.keys(SETUP_CALLS)) {
+    const c = checkFor(id, club);
+    if (c.view !== view || (c.aim && (!stick || !w))) continue;
+    const seen = Math.min(...c.joints.map((j) => p[R[j]][2]));
+    const level = confidenceLevel(c.cap * Math.min(1, Math.max(0.2, (seen - 0.2) / 0.5)) * soft);
+    if (level === 'low') continue;
+    // Read every frame on its own: the answer has to hold steady, not just average out to a miss.
+    const values = track.map((f) => { try { return c.value(makeContext([f], { address: 0 }, { view, hand, heightIn, width, stick })); } catch { return NaN; } }).filter(Number.isFinite);
+    if (values.length < track.length * 0.8 || middle(values) > c.margin * 0.8) continue;
+    const v = median(values), r = { ...judge(v, c.range, c.margin), level };
+    if (!clearMiss(c, r)) continue;
+    if (id === 'd-bend' && v < 12) return no; // upright and waiting, not set up
+    found.push({ id, side: r.side, text: SETUP_CALLS[id][r.side], value: v, score: Math.min(r.severity, 2.5) * c.weight });
+  }
+  found.sort((a, b) => b.score - a.score);
+  return { ready: true, call: found[0] || null };
+}
+
+/**
+ * Watches the setup on the live camera. Feed it every frame while the swing watcher says 'ready'.
+ * push returns null, { call } the moment something is clearly off, or { clear: true } once you've fixed it.
+ * At most two calls before a swing, and never the same one twice in a row without you moving.
+ */
+export class SetupWatcher {
+  constructor(opts) { this.opts = opts; this.reset(); }
+  reset() { this.hist = []; this.told = []; this.waiting = null; this.done = false; }
+  /** You moved off the ball or the hands left: forget what was seen, but not what was said. */
+  lost() { this.hist = []; }
+  push(t, p, w, opts = {}) {
+    if (this.done || !p) return null;
+    const last = this.hist[this.hist.length - 1];
+    if (last && t - last.t > FRESH) this.hist = [];
+    this.hist.push({ t, p, w });
+    while (this.hist.length && t - this.hist[0].t > STILL_FOR + 0.15) this.hist.shift();
+    // After a call, wait for you to move before judging again.
+    if (this.waiting) {
+      const L = legLength([{ p }]) || 0.4;
+      const moved = this.waiting.p.reduce((m, q, j) => ((q[2] > 0.5 && p[j][2] > 0.5) ? Math.max(m, dist(q, p[j]) / L) : m), 0);
+      if (moved < 0.1) return null;
+      this.waiting = null; this.hist = [];
+      return null;
+    }
+    if (t - this.hist[0].t < STILL_FOR) return null;
+    const { ready, call } = readSetup(this.hist, { ...this.opts, ...opts });
+    if (!ready) return null;
+    if (!call) { this.done = true; return this.told.length ? { clear: true } : null; }
+    this.told.push(call.id);
+    if (this.told.length >= 2) this.done = true; else this.waiting = { p };
+    return { call };
+  }
+}

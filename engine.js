@@ -620,6 +620,11 @@ export class SwingWatcher {
     if (this.state === 'swing') {
       if (h > -0.2) this.wentHigh = true;
       if (this.wentHigh && speed > 3.2) this.fast = this.fast || t;
+      // Hands moved but never went up, and they're still again at the ball: that was a waggle or a new stance, not a swing.
+      if (!this.wentHigh && !this.fast) {
+        const span = Math.max(...this.hist.map((q) => dist(q.H, H))) / this.L;
+        if (this.hist.length > 3 && t - this.hist[0].t > 0.42 && span < 0.07 && h < -0.36) return go('ready');
+      }
       return this.finishIfDue(t, go);
     }
     const inFrame = [0, 13, 14, 17, 18].every((j) => p[j][1] > 0.01 && p[j][1] < 0.99 && p[j][0] > 0.01 && p[j][0] < width - 0.01);
@@ -635,7 +640,7 @@ export class SwingWatcher {
   finishIfDue(t, go) {
     if (this.state !== 'swing') return this.state;
     if (this.fast && t - this.fast > 1.1) return go('done');
-    if (t - this.since > 5) return go('settle'); // walked off or put the club down
+    if (!this.fast && t - this.since > 5) return go('settle'); // walked off or put the club down
     return this.state;
   }
 }

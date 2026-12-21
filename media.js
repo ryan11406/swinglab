@@ -386,6 +386,62 @@ export function tone(...notes) {
   if (player?.dataset.ready) { try { player.src = clipFor(notes); player.currentTime = 0; player.play().catch(() => {}); } catch { /* silent */ } }
 }
 
+// ───────────── voice ─────────────
+
+// The phone's own voices, through the browser. iPhones only allow speech after a tap has started it once, can lose it
+// after a trip to the background, and may pause the camera picture while talking, so callers get told when it ends.
+const synth = globalThis.speechSynthesis;
+let speech = null, awakened = false;
+/** A voice stored on this phone. Voices that need the internet are never used. */
+export function pickVoice(voices, lang = 'en-US') {
+  const own = voices.filter((v) => v.localService !== false && /^en/i.test(v.lang || ''));
+  const same = (v) => v.lang.replace('_', '-').toLowerCase() === lang.toLowerCase();
+  return own.find((v) => same(v) && v.default) || own.find(same) || own.find((v) => v.default) || own[0] || null;
+}
+export const voice = {
+  get supported() {
+    if (!synth || !globalThis.SpeechSynthesisUtterance) return false;
+    const all = synth.getVoices(); // empty until the phone has loaded them, which is fine: it then uses its own default
+    return !all.length || !!pickVoice(all);
+  },
+  get speaking() { return !!speech; },
+  get unlocked() { return awakened; },
+  /** Call from a tap: a silent word, which is what iPhones need before they'll talk on their own later. */
+  unlock() {
+    if (!this.supported || speech) return;
+    try {
+      synth.resume(); const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'en-US';
+      const v = pickVoice(synth.getVoices()); if (v) u.voice = v;
+      synth.speak(u); awakened = true;
+    } catch { /* no speech here */ }
+  },
+  /** Says it, dropping anything already being said. Resolves true once heard, false if it couldn't or was cut off. */
+  say(text) {
+    if (!this.supported) return Promise.resolve(false);
+    this.stop();
+    return new Promise((ok) => {
+      let started = false, timer;
+      const u = new SpeechSynthesisUtterance(text), mine = { u };
+      const end = (heard) => { clearTimeout(timer); if (speech === mine) speech = null; if (mine.over) return; mine.over = true; ok(heard); };
+      mine.end = end;
+      try {
+        const v = pickVoice(synth.getVoices());
+        if (v) u.voice = v;
+        u.lang = v?.lang || 'en-US'; u.rate = 1; u.volume = 1;
+        u.onstart = () => { started = true; }; u.onend = () => end(true); u.onerror = () => end(false);
+        speech = mine; synth.resume(); synth.speak(u);
+        // Stuck speech must never hold anything up.
+        timer = setTimeout(() => { if (started) { timer = setTimeout(() => { end(false); synth.cancel(); }, 4500); } else { end(false); synth.cancel(); awakened = false; } }, 2000);
+      } catch { end(false); }
+    });
+  },
+  stop() { const s = speech; speech = null; if (s) { try { synth.cancel(); } catch { /* fine */ } s.end(false); } },
+};
+if (synth) {
+  try { synth.getVoices(); synth.addEventListener?.('voiceschanged', () => synth.getVoices()); } catch { /* loads later */ }
+  document.addEventListener?.('visibilitychange', () => { if (document.visibilityState === 'hidden') { voice.stop(); awakened = false; } });
+}
+
 // ───────────── phone check ─────────────
 
 /** What this phone's camera really delivers in a web app. */
