@@ -9,7 +9,7 @@ import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 
-const VERSION = '1.8';
+const VERSION = '1.9';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -656,7 +656,7 @@ const SCREENS = {
     if (!s || !track) return back();
     swingNow = s;
     app.innerHTML = `${bar(VIEW[s.view])}
-      <div class="stage" style="--aspect:${s.width}"><div class="box"><img alt="" src="${s.thumbs[position || 'address']}"><canvas></canvas></div><span class="now"></span></div>
+      <div class="stage" style="--aspect:${s.width}"><div class="box"><img alt="" src="${s.thumbs[position || 'address']}"><canvas></canvas></div><span class="now"></span><button class="unzoom" id="unzoom" hidden aria-label="Zoom out">1×</button></div>
       <div class="scrub" role="slider" tabindex="0" aria-label="Frame">${E.POSITIONS.map((p) => `<i data-p="${p}"></i>`).join('')}<b></b></div>
       <div class="play"><span class="frame"></span><button id="prev" aria-label="Back one frame">${icon('prev')}</button><button class="go" aria-label="Play in slow motion">${icon('play')}</button><button id="next" aria-label="Forward one frame">${icon('next')}</button><button class="speed" aria-label="Playback speed"></button></div>
       <div id="fix"></div>
@@ -668,7 +668,13 @@ const SCREENS = {
     const layers = { skeleton: true, angles: false, lines: true, club: true, ...prefs.layers };
     let pos = position || 'address', focus = check || null, i = s.pos[pos], clip = null, playing = false, raf, speed = prefs.speed || 4;
     const ratio = Math.min(3, devicePixelRatio || 1);
-    const size = () => { const r = box.getBoundingClientRect(); canvas.width = r.width * ratio; canvas.height = r.height * ratio; paint(); };
+    // Zoom: pinch, drag to look around, double-tap to zoom in or back out. The box (video and overlay together) is
+    // scaled; once a gesture settles the overlay is redrawn at the new size so lines stay sharp. Lines grow a little
+    // with the zoom (by its square root), so they're easier to see without covering what they point at.
+    let zoom = 1, tx = 0, ty = 0;
+    const res = () => Math.min(ratio * zoom, Math.sqrt(1.2e7 / (box.offsetWidth * box.offsetHeight || 1))); // iOS caps canvas size
+    const size = () => { canvas.width = box.offsetWidth * res(); canvas.height = box.offsetHeight * res(); paint(); };
+    const lineUnit = () => Math.sqrt(zoom) / (box.offsetHeight * zoom);
     $('.keybox').addEventListener('toggle', (e) => S.settings.write({ keyOpen: e.target.open }));
     const x = canvas.getContext('2d');
     function paint() {
@@ -676,7 +682,7 @@ const SCREENS = {
       x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, canvas.width, canvas.height); x.scale(canvas.height, canvas.height);
       const path = r && ['hand-path', 'plane'].includes(checkById[focus].draw);
       const guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club }) : null;
-      drawOverlay(x, { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: 1 / (canvas.height / ratio), ...layers, guide, focus: atIt || path ? checkById[focus] : null, status: r?.level === 'low' ? 'unsure' : r?.status });
+      drawOverlay(x, { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: lineUnit(), ...layers, guide, focus: atIt || path ? checkById[focus] : null, status: r?.level === 'low' ? 'unsure' : r?.status });
       // The key lists only what's drawn on this frame.
       const keys = [], back = i > s.pos.address + 1, down = i > s.pos.top;
       if (guide?.club) keys.push(`<b style="color:#c49bff">Purple club</b>: a textbook ${s.club === 'driver' ? 'driver' : 'mid iron'}, grip at your hands and clubhead at the far end.${guide.note ? ` ${E.POSITION_NAMES[guide.position]}: ${guide.note}.` : ''} SwingLab can’t see your real club.`);
@@ -742,6 +748,55 @@ const SCREENS = {
     rail.addEventListener('keydown', (e) => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { stop(); frame(i + d); } });
     $$('[data-layer]').forEach((b) => { const k = b.dataset.layer; b.setAttribute('aria-pressed', layers[k]); b.addEventListener('click', () => { layers[k] = !layers[k]; b.setAttribute('aria-pressed', layers[k]); S.settings.write({ layers }); paint(); }); });
     const ro = new ResizeObserver(size); ro.observe(box);
+    {
+      const stage = $('.stage'), pts = new Map();
+      let pinch = null, settle, tap = null, lastTap = { t: 0, x: 0, y: 0 };
+      const at = (e) => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+      const place = () => {
+        const bw = box.offsetWidth, bh = box.offsetHeight;
+        if (zoom <= 1.01) { zoom = 1; tx = ty = 0; }
+        tx = E.clamp(tx, bw - bw * zoom, 0); ty = E.clamp(ty, bh - bh * zoom, 0);
+        box.style.transform = zoom > 1 ? `translate(${tx}px, ${ty}px) scale(${zoom})` : '';
+        stage.classList.toggle('zoomed', zoom > 1); $('#unzoom').hidden = zoom === 1;
+        clearTimeout(settle); settle = setTimeout(size, 140);
+      };
+      // Zoom to `to`, keeping the picture point under (fx, fy) where it is.
+      const zoomAt = (to, fx, fy, from = { zoom, tx, ty }) => {
+        const qx = (fx - box.offsetLeft - from.tx) / from.zoom, qy = (fy - box.offsetTop - from.ty) / from.zoom;
+        zoom = E.clamp(to, 1, 5); tx = fx - box.offsetLeft - qx * zoom; ty = fy - box.offsetTop - qy * zoom; place();
+      };
+      stage.addEventListener('gesturestart', (e) => e.preventDefault()); // Safari's own page zoom
+      stage.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button')) return;
+        const p = at(e); pts.set(e.pointerId, p); stage.setPointerCapture(e.pointerId);
+        tap = pts.size === 1 ? { ...p, t: Date.now(), moved: false } : null;
+        if (pts.size === 2) {
+          const [a, b] = [...pts.values()];
+          pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, c: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, from: { zoom, tx, ty } };
+        }
+      });
+      stage.addEventListener('pointermove', (e) => {
+        if (!pts.has(e.pointerId)) return;
+        const p = at(e), old = pts.get(e.pointerId); pts.set(e.pointerId, p);
+        if (tap && Math.hypot(p.x - tap.x, p.y - tap.y) > 8) tap.moved = true;
+        if (pinch && pts.size >= 2) {
+          const [a, b] = [...pts.values()], c = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          const z = pinch.from.zoom * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d;
+          zoomAt(z, pinch.c.x, pinch.c.y, pinch.from); tx += c.x - pinch.c.x; ty += c.y - pinch.c.y; place();
+        } else if (zoom > 1 && pts.size === 1) { tx += p.x - old.x; ty += p.y - old.y; place(); }
+      });
+      const up = (e) => {
+        if (!pts.delete(e.pointerId)) return;
+        if (pts.size < 2) pinch = null;
+        if (tap && !tap.moved && pts.size === 0 && Date.now() - tap.t < 300) {
+          const quick = Date.now() - lastTap.t < 320 && Math.hypot(tap.x - lastTap.x, tap.y - lastTap.y) < 40;
+          if (quick) { zoomAt(zoom > 1 ? 1 : 2.5, tap.x, tap.y); lastTap = { t: 0, x: 0, y: 0 }; } else lastTap = { t: Date.now(), x: tap.x, y: tap.y };
+        }
+        if (pts.size === 0) tap = null;
+      };
+      stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+      $('#unzoom').addEventListener('click', () => { zoom = 1; place(); });
+    }
     leave = () => { stop(); ro.disconnect(); clip?.close(); };
     speedText(); wireStrip(); choose(pos);
     if (blob) try {
