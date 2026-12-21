@@ -10,7 +10,7 @@ import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
 
-const VERSION = '1.20';
+const VERSION = '1.21';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -716,6 +716,7 @@ const SCREENS = {
       <div class="stage" style="--aspect:${s.width}"><div class="box"><img alt="" src="${s.thumbs[position || 'address']}"><canvas></canvas></div><span class="now"></span><button class="unzoom" id="unzoom" hidden aria-label="Zoom out">1×</button></div>
       <div class="scrub" role="slider" tabindex="0" aria-label="Frame">${E.POSITIONS.map((p) => `<i data-p="${p}"></i>`).join('')}<b></b></div>
       <div class="play"><span class="frame"></span><button id="prev" aria-label="Back one frame">${icon('prev')}</button><button class="go" aria-label="Play in slow motion">${icon('play')}</button><button id="next" aria-label="Forward one frame">${icon('next')}</button><button class="speed" aria-label="Playback speed"></button></div>
+      <div id="chips" class="chips" aria-label="Checks shown on the video"></div>
       <div id="fix"></div>
       <div style="margin-top:14px">${strip(s)}</div>
       <div class="toggles">${[['skeleton', 'Skeleton'], ['angles', 'Angles'], ['lines', 'Lines'], ['club', 'Model']].map(([k, t]) => `<button data-layer="${k}">${t}</button>`).join('')}</div>
@@ -765,6 +766,12 @@ const SCREENS = {
     })();
     const lineUnit = () => Math.sqrt(zoom) / (box.offsetHeight * zoom);
     $('.keybox').addEventListener('toggle', (e) => S.settings.write({ keyOpen: e.target.open }));
+    $('#chips').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-off]'); if (!b) return;
+      const ids = b.dataset.off === '*' ? s.results.filter((r) => isPicked(r.id)).map((r) => r.id) : [b.dataset.off];
+      for (const id of ids) { manual.set(id, false); $(`#checks [data-pick="${id}"]`)?.closest('li').classList.remove('picked'); }
+      paint();
+    });
     const x = canvas.getContext('2d');
     function paint() {
       x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, canvas.width, canvas.height); x.scale(canvas.height, canvas.height);
@@ -784,6 +791,10 @@ const SCREENS = {
       const base = { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: lineUnit(), perIn };
       drawOverlay(x, { ...base, ...layers, guide, pathShown: path, model: (layers.club || path) && model ? { back: model.back, down: model.down, t: model.timeOf(i), now: model.at(model.timeOf(i)) } : null });
       for (const { r, c } of shown) drawOverlay(x, { ...base, focus: c, status: stOf(r) }); // each selected check in its result color
+      // Every check that's on, from any position, as a chip you can turn off from here.
+      const all = s.results.filter((r) => isPicked(r.id) && checkById[r.id]);
+      const html = all.length ? `<span class="mute small">Showing</span>${all.map((r) => `<button class="chip t-${stOf(r)}" data-off="${r.id}" aria-label="Hide ${checkById[r.id].label}"><span>${checkById[r.id].label}${r.position !== pos ? ` · ${E.POSITION_NAMES[r.position]}` : ''}</span>${icon('close')}</button>`).join('')}${all.length > 1 ? '<button class="chip clear" data-off="*">Clear all</button>' : ''}` : '';
+      const box3 = $('#chips'); if (box3.dataset.html !== html) { box3.dataset.html = html; box3.innerHTML = html; }
       // The key lists only what's drawn on this frame.
       const keys = [], back = i > s.pos.address + 1, down = i > s.pos.top;
       if (guide?.club) keys.push(`<b style="color:#c49bff">Purple club</b>: a textbook ${s.club === 'driver' ? 'driver' : 'mid iron'}, held by the model’s hands (the dashed purple ring), grip at the ring and clubhead at the far end.${guide.note ? ` ${E.POSITION_NAMES[guide.position]}: ${guide.note}.` : ''} SwingLab can’t see your real club.`);
