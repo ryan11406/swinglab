@@ -9,7 +9,7 @@ import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 
-const VERSION = '1.10';
+const VERSION = '1.11';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -675,6 +675,25 @@ const SCREENS = {
     const res = () => Math.min(ratio * zoom, Math.sqrt(1.2e7 / (box.offsetWidth * box.offsetHeight || 1))); // iOS caps canvas size
     const size = () => { canvas.width = box.offsetWidth * res(); canvas.height = box.offsetHeight * res(); paint(); };
     const perIn = E.legLength(track) / (0.491 * (s.heightIn || 70)); // picture heights per inch
+    // A model swing's hands (the 3D golfer in body.js), scaled to your leg length and started from your hands at
+    // address. Frames are matched to the model by swing position, so at Top it shows the model's hands at the top.
+    const model = (() => {
+      const L = E.legLength(track), R = E.roles(s.hand), A = track[s.pos.address]?.p;
+      if (!L || !A) return null;
+      const k = L / 0.874, mine = E.bestOf(A[R.LWr], A[R.TWr]), m0 = project(golferAt(0).wrL, s.view, s.hand);
+      const at = (t) => { const m = project(golferAt(t).wrL, s.view, s.hand); return [mine[0] + k * (m[0] - m0[0]), mine[1] + k * (m[1] - m0[1])]; };
+      const span = (a, b) => Array.from({ length: 25 }, (_, n) => at(a + ((b - a) * n) / 24));
+      const order = E.POSITIONS.filter((p) => Number.isFinite(s.pos[p]));
+      const timeOf = (f) => {
+        if (f <= s.pos[order[0]]) return 0;
+        for (let n = 1; n < order.length; n++) {
+          const a = s.pos[order[n - 1]], b = s.pos[order[n]];
+          if (f <= b) { const ta = TRUE_TIMES[order[n - 1]], tb = TRUE_TIMES[order[n]]; return b > a ? ta + ((tb - ta) * (f - a)) / (b - a) : tb; }
+        }
+        return TRUE_TIMES.finish;
+      };
+      return { back: span(0, TRUE_TIMES.top), down: span(TRUE_TIMES.top, TRUE_TIMES.impact), at, timeOf };
+    })();
     const lineUnit = () => Math.sqrt(zoom) / (box.offsetHeight * zoom);
     $('.keybox').addEventListener('toggle', (e) => S.settings.write({ keyOpen: e.target.open }));
     const x = canvas.getContext('2d');
@@ -683,11 +702,12 @@ const SCREENS = {
       x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, canvas.width, canvas.height); x.scale(canvas.height, canvas.height);
       const path = r && ['hand-path', 'plane'].includes(checkById[focus].draw);
       const guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club }) : null;
-      drawOverlay(x, { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: lineUnit(), perIn, ...layers, guide, focus: atIt || path ? checkById[focus] : null, status: r?.level === 'low' ? 'unsure' : r?.status });
+      drawOverlay(x, { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: lineUnit(), perIn, ...layers, guide, model: layers.club && model ? { back: model.back, down: model.down, t: model.timeOf(i), now: model.at(model.timeOf(i)) } : null, focus: atIt || path ? checkById[focus] : null, status: r?.level === 'low' ? 'unsure' : r?.status });
       // The key lists only what's drawn on this frame.
       const keys = [], back = i > s.pos.address + 1, down = i > s.pos.top;
       if (guide?.club) keys.push(`<b style="color:#c49bff">Purple club</b>: a textbook ${s.club === 'driver' ? 'driver' : 'mid iron'}, grip at your hands and clubhead at the far end.${guide.note ? ` ${E.POSITION_NAMES[guide.position]}: ${guide.note}.` : ''} SwingLab can’t see your real club.`);
       if (guide?.zone) keys.push(`<b style="color:#8cc8ff">Blue wedge</b>: the plane zone, between your setup shaft line and the line from the ball through your trail shoulder.${guide.ball ? ' White dot: the estimated ball.' : ''}`);
+      if (layers.club && model) { const t = model.timeOf(i); if (t > 0.02 && t <= TRUE_TIMES.follow) keys.push(`<b>White band</b>: a model swing’s hand path, scaled to your size and started from your hands at address. <b>Dashed white ring</b>: where the model’s hands are at this point${t > TRUE_TIMES.top ? '' : ' in the backswing'}. Compare it with where your hands are.`); }
       const pathOn = path || (layers.lines && s.view !== 'face');
       if (pathOn && back) keys.push(`<b style="color:#5fe3d2">Teal dashed curve</b>: your hands’ path going back.${down ? ` <b${path ? ` class="t-${r.level === 'low' ? 'unsure' : r.status}"` : ' style="color:#5fe3d2"'}>Solid line</b>: your hands coming down. Down outside the dashed path is over the top; under it is from the inside.` : ''}`);
       if (focus === 'd-takehands' && atIt && s.view !== 'face') keys.push('<b>Shaded band</b>: where your hands should be at the takeaway: the target range, measured from where they were at address. The ring marks where they are now.');

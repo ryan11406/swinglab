@@ -64,6 +64,14 @@ export function drawOverlay(ctx, o) {
     }
     ctx.save(); ctx.globalAlpha = 0.9; dot(g.ball, '#ffffff', 2.4); ctx.restore();
   }
+  if (o.model && o.perIn && o.model.t > 0.02 && o.model.t <= 1.2) {
+    // The model's hand path: a soft white band about 4 in wide (white bands are always "where it should be"),
+    // and a dashed white ring where the model's hands are now.
+    const band = (pts) => line(pts, COLOR.chalk, (4 * o.perIn) / (u * 1.4), [], 0.13);
+    band(o.model.back); if (o.model.t > 0.85) band(o.model.down);
+    const q = o.model.now;
+    for (const [w, col, dash] of [[3.4, '#06110fb3', []], [1.6, COLOR.chalk, [2.5, 2]]]) { ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = w * u; ctx.setLineDash(dash.map((k) => k * u)); ctx.beginPath(); ctx.arc(q[0], q[1], 6.5 * u, 0, 7); ctx.stroke(); ctx.restore(); }
+  }
   if (o.lines) {
     // Where you started (dashed) against where you are now.
     // Pink: where your hips were at address. White: your spine, dashed at address and solid now.
