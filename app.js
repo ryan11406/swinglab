@@ -8,7 +8,7 @@ import * as S from './store.js';
 import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 
-const VERSION = '1.3';
+const VERSION = '1.3.1';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -352,7 +352,7 @@ const SCREENS = {
       };
       mark();
       if (loupeAt) { // three times closer, in the top corner away from your finger
-        const [px, py] = toScreen(loupeAt), R = 70, z = 3, lx = px < m.W / 2 ? m.W - R - 14 : R + 14, ly = 190;
+        const [px, py] = toScreen(loupeAt), R = Math.min(120, m.W * 0.3), z = 3, lx = px < m.W / 2 ? m.W - R - 12 : R + 12, ly = py < m.H / 2 ? m.H - R - 230 : R + 120; // away from your finger and the controls
         g.save(); g.beginPath(); g.arc(lx, ly, R, 0, 7); g.clip();
         g.translate(lx - px * z, ly - py * z); g.scale(z, z);
         if (m.flip) { g.translate(m.W, 0); g.scale(-1, 1); }
@@ -836,7 +836,7 @@ const SCREENS = {
       if (img) cx.drawImage(img, 0, 0, cv.width, cv.height);
       cx.scale(H, H); scene(cx);
       if (loupe) { // three times closer, in the top corner away from your finger
-        const z = 3, R = 0.13, cxl = loupe[0] < s.width / 2 ? s.width - R - 0.02 : R + 0.02, cyl = R + 0.02;
+        const z = 3, R = Math.min(0.2, s.width * 0.36), cxl = loupe[0] < s.width / 2 ? s.width - R - 0.015 : R + 0.015, cyl = loupe[1] < 0.5 ? 1 - R - 0.015 : R + 0.015; // away from your finger
         cx.save(); cx.beginPath(); cx.arc(cxl, cyl, R, 0, 7); cx.clip();
         cx.fillStyle = '#050d0c'; cx.fillRect(cxl - R, cyl - R, 2 * R, 2 * R);
         cx.translate(cxl - loupe[0] * z, cyl - loupe[1] * z); cx.scale(z, z);
