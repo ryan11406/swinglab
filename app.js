@@ -10,7 +10,7 @@ import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
 
-const VERSION = '1.17';
+const VERSION = '1.18';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -762,7 +762,8 @@ const SCREENS = {
     function paint() {
       const r = focus && s.results.find((m) => m.id === focus), atIt = r && i === s.pos[checkById[focus].position];
       x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, canvas.width, canvas.height); x.scale(canvas.height, canvas.height);
-      const path = r && ['hand-path', 'plane'].includes(checkById[focus].draw);
+      // Path checks (and Hands drop) stay drawn on every frame, not just their own position.
+      const path = r && ['hand-path', 'plane'].includes(checkById[focus].draw), drop = r && checkById[focus].draw === 'pocket';
       const guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club }) : null;
       // The textbook club is held by the model's hands, not yours: it shows the whole ideal position.
       if (guide?.club && model) {
@@ -771,7 +772,7 @@ const SCREENS = {
         const onBall = ['address', 'impact'].includes(guide.position) && guide.ball;
         if (t <= TRUE_TIMES.follow) guide.club = { ...guide.club, from: at, to: onBall ? guide.ball : [guide.club.to[0] + dx, guide.club.to[1] + dy] };
       }
-      drawOverlay(x, { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: lineUnit(), perIn, ...layers, guide, model: (layers.club || path) && model ? { back: model.back, down: model.down, t: model.timeOf(i), now: model.at(model.timeOf(i)) } : null, focus: atIt || path ? checkById[focus] : null, status: r?.level === 'low' ? 'unsure' : r?.status });
+      drawOverlay(x, { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: lineUnit(), perIn, ...layers, guide, model: (layers.club || path) && model ? { back: model.back, down: model.down, t: model.timeOf(i), now: model.at(model.timeOf(i)) } : null, focus: atIt || path || drop ? checkById[focus] : null, status: r?.level === 'low' ? 'unsure' : r?.status });
       // The key lists only what's drawn on this frame.
       const keys = [], back = i > s.pos.address + 1, down = i > s.pos.top;
       if (guide?.club) keys.push(`<b style="color:#c49bff">Purple club</b>: a textbook ${s.club === 'driver' ? 'driver' : 'mid iron'}, held by the model’s hands (the dashed purple ring), grip at the ring and clubhead at the far end.${guide.note ? ` ${E.POSITION_NAMES[guide.position]}: ${guide.note}.` : ''} SwingLab can’t see your real club.`);
@@ -782,7 +783,7 @@ const SCREENS = {
       if (focus === 'd-pocket' && r && i > s.pos.top) keys.push('<b style="color:#c49bff">Purple fan</b> (drop zone): the directions your hands travel from the top in a good “drop your hands to your trail pocket” move. It feels like straight down to your pocket, but your body’s turn carries your hands a little toward the ball, so the zone leans that way. The line and ring in the check’s color show where your hands actually went.');
       if (focus === 'd-takehands' && atIt && s.view !== 'face') keys.push('<b style="color:#c49bff">Purple shaded band</b>: where your hands should be at the takeaway: the target range, measured from where they were at address. The ring marks where they are now.');
       if (layers.lines) keys.push(`<b style="color:#ff8fc7">Pink line</b>: where your hips were at address. <b>White line</b>: your spine${s.view !== 'face' && i !== s.pos.address ? ', dashed at address and solid now' : ''}.`);
-      if (r && (atIt || path)) { const st = r.level === 'low' ? 'unsure' : r.status, name = { good: 'Green', work: 'Amber', issue: 'Red', unsure: 'Grey' }[st]; keys.push(`<b class="t-${st}">${name}</b>: ${checkById[focus].label}, the check you’ve selected (${STATUS[st].toLowerCase()}).`); }
+      if (r && (atIt || path || (drop && i > s.pos.top))) { const st = r.level === 'low' ? 'unsure' : r.status, name = { good: 'Green', work: 'Amber', issue: 'Red', unsure: 'Grey' }[st]; keys.push(`<b class="t-${st}">${name}</b>: ${checkById[focus].label}, the check you’ve selected (${STATUS[st].toLowerCase()}).`); }
       $('#guide').innerHTML = keys.map((k) => `<span style="display:block;margin-top:4px">${k}</span>`).join('');
       const key = E.POSITIONS.find((p) => s.pos[p] === i);
       $('.stage .now').textContent = key ? E.POSITION_NAMES[key] : '';
