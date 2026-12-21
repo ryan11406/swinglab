@@ -113,15 +113,25 @@ export function swingNarrative(swing) {
       out.push(`${take ? (take === 'on a neutral line' ? 'You take it away on a neutral line' : `You have an ${take} takeaway`) : 'Going back you'}${plane ? `${take ? ' and ' : ' '}${plane}` : ''}${extra}.`);
     }
     // Coming down
-    if (has('d-ott', 'd-path')) {
-      const ott = off('d-ott', 'high') || off('d-path', 'high'), drop = off('d-ott', 'low');
-      const loop = (take === 'outside' || steep) && !ott;
-      let t = ott ? 'From the top your hands move out toward the ball instead of dropping down: you come over the top and steepen it, which points to an out-to-in path, the usual source of pulls and slices.'
-        : drop ? 'From the top you drop your hands a long way under your backswing and shallow it out. That points to an in-to-out path; this much drop can get the club stuck behind you, with blocks and hooks.'
-        : 'From the top you drop your hands into the slot, just under the way they went up, so the club shallows a little and you swing from the inside instead of over the top.';
-      if (loop) t += ` That makes it a loop: ${take === 'outside' ? 'out and up' : 'up steep'} going back, then dropping back inside coming down. It saves you from coming over the top, but it’s a compensation that needs good timing.`;
-      if (take === 'inside' && ott) t += ' Whipping it inside and then coming over the top is one of the most common patterns in golf.';
-      out.push(t);
+    if (has('d-ott', 'd-path', 'd-pocket')) {
+      const ott = off('d-ott', 'high') || off('d-path', 'high'), drop = off('d-ott', 'low'), path = has('d-ott', 'd-path');
+      const pk = !has('d-pocket') ? null : off('d-pocket', 'high') ? 'out' : off('d-pocket', 'low') ? 'down' : 'pocket';
+      const loop = (take === 'outside' || steep) && path && !ott;
+      const parts = [];
+      // The first move down: the "drop your hands to your trail pocket" feel.
+      if (pk === 'pocket') parts.push('Your first move from the top drops your hands toward your trail pocket, the move that shallows the club.');
+      if (pk === 'out') parts.push('Your first move from the top sends your hands out at the ball instead of dropping them to your trail pocket, so the club starts to steepen.');
+      if (pk === 'down') parts.push('From the top your hands fall straight down, even behind your trail pocket.');
+      if (path) {
+        if (ott) parts.push(`${pk === 'out' ? 'They keep working out and' : pk ? 'Even so, your hands' : 'From the top your hands'} come down above the way they went up: over the top. That points to an out-to-in path, the usual source of pulls and slices.`);
+        else if (drop) parts.push(`${pk ? 'They' : 'From the top you drop your hands and they'} end up a long way under your backswing, shallowing it a lot. That points to an in-to-out path; this much drop can get the club stuck behind you, with blocks and hooks.`);
+        else parts.push(pk === 'out' ? 'Even so, by the time your lead arm is level they’re back under the way they went up, so you aren’t over the top.'
+          : pk ? 'They come down just under the way they went up, so you swing from the inside rather than over the top.'
+          : 'From the top you drop your hands into the slot, just under the way they went up, so the club shallows a little and you swing from the inside instead of over the top.');
+      }
+      if (loop) parts.push(`That makes it a loop: ${take === 'outside' ? 'out and up' : 'up steep'} going back, then dropping back inside coming down. It saves you from coming over the top, but it’s a compensation that needs good timing.`);
+      if (take === 'inside' && ott) parts.push('Whipping it inside and then coming over the top is one of the most common patterns in golf.');
+      out.push(parts.join(' '));
     }
     // Impact
     const ee = off('d-early', 'high') || off('d-downthrust', 'high'), standUp = off('d-impactposture', 'low');

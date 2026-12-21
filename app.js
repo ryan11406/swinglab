@@ -10,7 +10,7 @@ import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
 
-const VERSION = '1.16';
+const VERSION = '1.17';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -59,6 +59,25 @@ function gauge(c, r) {
   const at = (v) => E.clamp(((v - a) / (b - a)) * 100, 1.5, 98.5);
   return `<div class="gauge t-${r.level === 'low' ? 'unsure' : r.status}" role="img" aria-label="${esc(formatValue(c, r.value))}, target ${esc(formatRange(c))}"><i style="left:${at(lo)}%;width:${at(hi) - at(lo)}%"></i><b style="left:${at(r.value)}%"></b></div>`;
 }
+// Your chosen focus on Home: the last few readings as dots, newest last.
+function focusCard(swings) {
+  const f = S.settings.read().focus, c0 = f && checkById[f];
+  if (!c0) return '';
+  const pts = swings.map((s) => ({ s, r: s.results.find((m) => m.id === f && m.level !== 'low') })).filter((x) => x.r).slice(0, 10).reverse();
+  const c = checkFor(f, pts[pts.length - 1]?.s.club), good = pts.filter((x) => x.r.status === 'good').length;
+  return `<h2>Your focus</h2><button class="next" data-go="trends" data-arg='${JSON.stringify({ view: c.view, metric: f, club: pts[pts.length - 1]?.s.club || 'iron' })}'>
+    <strong>${c.label} ${IN[c.position]}</strong><strong>${pts.length ? `<span class="t-${pts[pts.length - 1].r.status}">${formatValue(c, pts[pts.length - 1].r.value)}</span>` : ''}</strong>
+    <span class="p">${pts.length ? `<span class="dots">${pts.map((x) => `<i class="t-${x.r.status}"></i>`).join('')}</span> On target in ${good} of your last ${pts.length} ${VIEW[c.view].toLowerCase()} swings. Target ${formatRange(c)}.` : `No ${VIEW[c.view].toLowerCase()} swings with this reading yet.`}</span></button>`;
+}
+
+// Your chosen focus, on a swing's results.
+function focusRow(s) {
+  const f = S.settings.read().focus, r = f && s.results.find((m) => m.id === f);
+  if (!r) return '';
+  const c = checkFor(f, s.club), st = r.level === 'low' ? 'unsure' : r.status;
+  return `<div class="card"><p class="mute small">Your focus</p><button class="next" data-check="${f}"><strong>${c.label} ${IN[c.position]}</strong><strong class="t-${st}">${formatValue(c, r.value)}</strong><span class="p">${r.level === 'low' ? 'Too uncertain to judge on this swing.' : verdict(c, r)}</span></button></div>`;
+}
+
 // The written summary at the bottom of a swing's results.
 function storyHTML(s) {
   const st = swingStory(s), story = swingNarrative(s);
@@ -130,7 +149,13 @@ function openCheck(id) {
     <p style="margin-top:12px">${confidence(r.level)}</p>
     <p class="mute small">${why(c, r)}</p>
     <p class="mute small" style="margin-top:8px">${c.source === 'tour' ? 'The target comes from published tour-player data, widened to allow for camera error.' : 'The target is a common coaching guideline, not measured tour data.'}</p>
-    ${here.name === 'timeline' ? '' : `<button class="second" style="margin-top:20px" id="see">${icon('film')}See it on the video</button>`}`);
+    ${here.name === 'timeline' ? '' : `<button class="second" style="margin-top:20px" id="see">${icon('film')}See it on the video</button>`}
+    <button class="text" style="margin-top:10px" id="pin">${S.settings.read().focus === id ? 'Stop focusing on this' : 'Make this my focus'}</button>
+    <p class="mute small" style="margin-top:2px">Your focus is shown first on Home, on each swing and on the timeline.</p>`);
+  $('#pin', sheet).addEventListener('click', () => {
+    const on = S.settings.read().focus === id; S.settings.write({ focus: on ? null : id });
+    toast(on ? 'Focus cleared' : `Focusing on ${c.label.toLowerCase()}`); closeSheet(); if (['results', 'home'].includes(here.name)) go(here.name, here.arg, { keep: false });
+  });
   $('#see', sheet)?.addEventListener('click', () => go('timeline', { id: swingNow.id, position: c.position, check: id }));
   $('#stk', sheet)?.addEventListener('click', () => { closeSheet?.(); go('stick', { id: swingNow.id }); });
 }
@@ -183,6 +208,7 @@ const SCREENS = {
       ${offer ? `<div class="card"><h3>More accurate tracking</h3><p class="mute small">A larger tracking model reads joints more reliably, especially when you’re small in the frame or partly hidden. It’s a one-time ${Pose.HEAVY_MB} MB download, and analysis takes about twice as long.</p>
         <div class="stack" style="margin-top:10px"><button class="second" data-go="settings">Set it up in Settings</button><button class="text" id="later">Not now</button></div></div>` : ''}
       <div class="stack"><button class="main" data-go="view">Analyze a swing</button></div>
+      ${focusCard(swings)}
       ${top ? `<h2>Your biggest misses</h2>${fz.items.map((it, k) => { const q = checkFor(it.id, last.club); return `<button class="next" data-go="focus" data-arg='${JSON.stringify({ club: last.club || 'iron' })}'><strong>${k + 1}. ${q.label} ${IN[q.position]}</strong><strong class="t-${it.issues * 2 >= it.misses ? 'issue' : 'work'}">${it.misses}/${it.n}</strong><span class="p">Missed in ${it.misses} of ${it.n} ${VIEW[q.view].toLowerCase()} swings, usually ${formatValue(q, it.typical)}${direction(q, it.typical) ? ` ${direction(q, it.typical)}` : ''}</span></button>`; }).join('')}
         <div class="stack" style="margin-top:6px"><button class="second" data-go="focus" data-arg='${JSON.stringify({ club: last.club || 'iron' })}'>See drills for these</button></div>` : c ? `<h2>Work on this next</h2><button class="next" data-go="results" data-arg='${JSON.stringify({ id: last.id })}'><strong>${c.label} ${IN[c.position]}</strong><strong class="t-${r.status}">${formatValue(c, r.value)}</strong><span class="p">${verdict(c, r)}</span></button>` : ''}
       ${swings.length ? `<h2>Recent</h2>${groupedRows(swings, 4)}` : `<h2>Two camera angles, two sets of checks</h2><p class="mute">Face-on shows sway, weight shift and head movement. Down the line shows posture, early extension and hand path. Film both to get the full picture.</p>`}`;
@@ -648,6 +674,7 @@ const SCREENS = {
     app.innerHTML = `<div class="bar">${up}<strong>${VIEW[s.view]}${s.club === 'driver' ? ' · Driver' : ''}</strong><button id="del" class="danger" aria-label="Delete this swing">${icon('trash')}</button></div>
       <h1>${pr.length ? (pr.length === 1 ? 'One thing to work on' : `${['', '', 'Two', 'Three'][pr.length]} things to work on`) : 'Nothing stands out'}</h1>
       <p class="mute" style="margin-top:6px">${when(s.date)}</p>
+      ${focusRow(s)}
       ${pr.length ? `<ol class="prio" style="margin-top:18px">${pr.map(([c, r], i) => `<li><button class="head" data-check="${c.id}"><span class="n">${i + 1}</span><span class="name">${c.label}</span><span class="v t-${r.status}">${formatValue(c, r.value)}</span><span class="where">${E.POSITION_NAMES[c.position]}, target ${formatRange(c)}</span></button>${gauge(c, r)}<p>${verdict(c, r)}</p><button class="text" data-check="${c.id}">How to fix it</button></li>`).join('')}</ol>`
     : '<p class="lede">Every reading we could trust is inside its range. Check each position for the details, or film the other angle.</p>'}
       <h2>Position by position</h2>${strip(s)}
@@ -738,6 +765,7 @@ const SCREENS = {
       if ((layers.club || path) && model) { const t = model.timeOf(i); if (t > 0.02 && t <= TRUE_TIMES.follow) keys.push(`<b style="color:#c49bff">Purple band</b>: a model swing’s hand path, started from your hands at address and scaled to your size and posture. <b style="color:#c49bff">Dashed purple ring</b>: where the model’s hands are at this point${t > TRUE_TIMES.top ? '' : ' in the backswing'}. Compare it with where your hands are.`); }
       const pathOn = path || (layers.lines && s.view !== 'face');
       if (pathOn && back) keys.push(`<b style="color:#5fe3d2">Teal dashed curve</b>: your hands’ path going back.${down ? ` <b${path ? ` class="t-${r.level === 'low' ? 'unsure' : r.status}"` : ' style="color:#5fe3d2"'}>Solid line</b>: your hands coming down. Down outside the dashed path is over the top; under it is from the inside.` : ''}`);
+      if (focus === 'd-pocket' && r && i > s.pos.top) keys.push('<b style="color:#c49bff">Purple fan</b> (drop zone): the directions your hands travel from the top in a good “drop your hands to your trail pocket” move. It feels like straight down to your pocket, but your body’s turn carries your hands a little toward the ball, so the zone leans that way. The line and ring in the check’s color show where your hands actually went.');
       if (focus === 'd-takehands' && atIt && s.view !== 'face') keys.push('<b style="color:#c49bff">Purple shaded band</b>: where your hands should be at the takeaway: the target range, measured from where they were at address. The ring marks where they are now.');
       if (layers.lines) keys.push(`<b style="color:#ff8fc7">Pink line</b>: where your hips were at address. <b>White line</b>: your spine${s.view !== 'face' && i !== s.pos.address ? ', dashed at address and solid now' : ''}.`);
       if (r && (atIt || path)) { const st = r.level === 'low' ? 'unsure' : r.status, name = { good: 'Green', work: 'Amber', issue: 'Red', unsure: 'Grey' }[st]; keys.push(`<b class="t-${st}">${name}</b>: ${checkById[focus].label}, the check you’ve selected (${STATUS[st].toLowerCase()}).`); }
@@ -772,7 +800,8 @@ const SCREENS = {
       $$('.strip button').forEach((b) => current(b, b.dataset.pos === p));
       const b = $(`.strip [data-pos="${p}"]`), st = $('.strip'); st.scrollTo({ left: b.offsetLeft - st.clientWidth / 2 + b.clientWidth / 2, behavior: 'smooth' });
       const rs = s.results.filter((r) => r.position === p);
-      if (!focus || checkById[focus]?.position !== p) focus = (rs.find((r) => r.status !== 'good' && r.level !== 'low') || rs[0])?.id || null;
+      const mine = S.settings.read().focus;
+      if (!focus || checkById[focus]?.position !== p) focus = (mine && rs.find((r) => r.id === mine)) ? mine : (rs.find((r) => r.status !== 'good' && r.level !== 'low') || rs[0])?.id || null;
       $('#checks').innerHTML = rs.length ? `<ul class="rows">${rs.map((r) => { const c = checkFor(r.id, s.club), low = r.level === 'low'; return `<li><button class="check" data-check="${r.id}">${mark(low ? 'unsure' : r.status)}<h3>${c.label}</h3><span class="v t-${low ? 'unsure' : r.status}">${formatValue(c, r.value)}</span><span class="d">${low ? 'Too uncertain to judge.' : r.status === 'good' ? c.good : verdict(c, r)}</span><span class="d">${confidence(r.level)}. Target ${formatRange(c)}</span></button></li>`; }).join('')}</ul>` : '<p class="mute">The joints needed here weren’t clear enough to measure.</p>';
       ticks(); if (move) frame(s.pos[p]); else { paint(); offer(); }
     }

@@ -147,6 +147,19 @@ export function drawOverlay(ctx, o) {
     if (o.index > o.pos.top) strong(path(o.pos.top, Math.min(o.index, o.pos.impact)), c, 2.6);
     ring(hands(), c);
   }
+  if (d === 'pocket' && o.track && o.index > o.pos.top) {
+    // From your hands at the top: the purple fan is the target direction for the "drop to your trail pocket" move
+    // (the body's turn carries the hands a little toward the ball, so it isn't aimed at the hip joint itself),
+    // and the line in the check's color is where your hands actually went.
+    const a = hands(o.track[o.pos.top]), pocket = P('THip', o.track[o.pos.downswing]);
+    const b = hands(o.track[Math.min(o.index, o.pos.downswing)]), len = Math.max(Math.hypot(pocket[0] - a[0], pocket[1] - a[1]), 0.05);
+    const ray = (deg) => [a[0] + s * Math.sin((deg * Math.PI) / 180) * len, a[1] + Math.cos((deg * Math.PI) / 180) * len];
+    const [lo, hi] = o.focus.range, r0 = ray(lo), r1 = ray(hi);
+    ctx.save(); ctx.globalAlpha = 0.2; ctx.fillStyle = COLOR.club; ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...r0); ctx.lineTo(...r1); ctx.closePath(); ctx.fill(); ctx.restore();
+    line([a, r0], COLOR.club, 1.1, [3, 3], 0.9); line([a, r1], COLOR.club, 1.1, [3, 3], 0.9);
+    label('Drop zone', (r0[0] + r1[0]) / 2 - 30 * u, Math.max(r0[1], r1[1]) + 14 * u, COLOR.club);
+    strong([a, b], c, 2.6); ring(b, c);
+  }
   if (d === 'hand-path' && o.track && o.perIn && o.focus.position === 'takeaway' && view !== 'face') {
     // Where your hands should be at the takeaway: the check's target, measured from your hands at address.
     const a = hands(o.track[o.pos.address]), [lo, hi] = o.focus.range, x0 = a[0] + lo * s * o.perIn, x1 = a[0] + hi * s * o.perIn;

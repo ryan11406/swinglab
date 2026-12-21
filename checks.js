@@ -393,6 +393,20 @@ export const CHECKS = [
     lowDrills: d('pumpDrill'), highDrills: d('headcover', 'backToTarget'), draw: 'hand-path',
   },
   {
+    id: 'd-pocket', view: 'dtl', position: 'downswing', label: 'Hands drop', unit: '°', signed: true, range: [10, 50], margin: 10, cap: 0.6, weight: 0.85, family: 'shallow', source: 'guide', joints: [HANDS],
+    value: (c) => {
+      // Direction the hands travel from the top until the lead arm is level coming down. 0° is straight down; positive is toward the ball.
+      const a = c.hands('top'), b = c.hands('downswing');
+      return (Math.atan2(c.sign * (b[0] - a[0]), b[1] - a[1]) * 180) / Math.PI;
+    },
+    about: 'Which way your hands travel from the top until your lead arm is level on the way down, seen from behind. 0° is straight down and positive is out toward the ball. This is the "drop your hands to your trail pocket" move that shallows the club. Even when it feels like dropping straight to your pocket, your body’s turn carries your hands a little toward the ball, so a good drop shows here as roughly 10° to 50°. More than that, and your hands are going out more than down: the club steepens, the start of over the top. Less, and they fall straight down or behind you. This follows your hands, not the club, and the target is a guideline.',
+    good: 'Your hands drop down from the top, toward your trail pocket, instead of out at the ball. That’s the move that shallows the club.',
+    low: 'Your hands fall straight down or even back behind you from the top. Some drop is good, but this much can get the club stuck behind you.',
+    high: 'Your hands go out toward the ball from the top instead of dropping to your trail pocket, so the club steepens instead of shallowing.',
+    lowDrills: d('pumpDrill'), highDrills: d('pocket', 'pumpDrill'), draw: 'pocket',
+  },
+
+  {
     id: 'd-ott', view: 'dtl', position: 'downswing', label: 'Over the top', unit: 'in', signed: true, range: [-8, 1.5], margin: 2.5, cap: 0.6, weight: 1, family: 'over-the-top', source: 'guide', joints: [HANDS, 'TSh'],
     value: (c) => c.fromPlane(c.hands('downswing')) - c.fromPlane(c.hands('backswing')),
     about: 'With your lead arm level on the way down, how far your hands are above or below where they were at the same point going back. Positive means above: over the top. Negative means below: coming from the inside. This follows your hands, not the club.',

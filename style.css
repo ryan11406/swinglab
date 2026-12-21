@@ -170,3 +170,6 @@ select, input[type="number"] { font: inherit; font-weight: 600; color: var(--cha
 .stage .box { transform-origin: 0 0; will-change: transform; }
 .stage.zoomed { touch-action: none; }
 .stage .unzoom { position: absolute; right: 12px; top: 10px; min-width: 44px; height: 34px; padding: 0 10px; border-radius: 17px; background: #0a1917d9; color: var(--chalk, #f1f4ea); font-weight: 700; font-size: 15px; }
+
+/* Your focus: recent readings as dots */
+.dots { display: inline-flex; gap: 4px; vertical-align: middle; margin-right: 6px; } .dots i { width: 9px; height: 9px; border-radius: 50%; background: currentColor; display: inline-block; }
