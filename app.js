@@ -8,9 +8,9 @@ import * as S from './store.js';
 import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
-import { swingStory } from './story.js';
+import { swingStory, swingNarrative } from './story.js';
 
-const VERSION = '1.15';
+const VERSION = '1.16';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -61,13 +61,16 @@ function gauge(c, r) {
 }
 // The written summary at the bottom of a swing's results.
 function storyHTML(s) {
-  const st = swingStory(s);
-  return `<h2>Swing summary</h2><p class="lede" style="margin-top:4px">${st.headline}</p>
+  const st = swingStory(s), story = swingNarrative(s);
+  return `<h2>Swing summary</h2>
+    ${story.length ? story.map((t) => `<p style="margin-top:10px">${t}</p>`).join('') : `<p class="lede">${st.headline}</p>`}
+    ${st.first ? `<p style="margin-top:12px"><strong>Start here:</strong> ${st.first.label.toLowerCase()}${st.first.drill ? `, with the ${st.first.drill} drill` : ''}. Tap it under Position by position for the picture and steps.</p>` : ''}
+    ${s.view === 'dtl' && story.length ? '<p class="mute small" style="margin-top:8px">Path words (over the top, in-to-out) come from your hands. SwingLab can’t see the clubhead, so treat them as what your hands point to.</p>' : ''}
+    <details class="keybox" style="margin-top:12px"><summary>Check by check</summary><p class="mute small" style="margin-top:4px">${st.headline}</p>
     ${st.phases.map((p) => `<h3 style="margin-top:16px">${p.title}</h3>
       ${p.good.length ? `<p style="margin-top:4px"><span class="t-good">Working:</span> ${p.good.join(', ')}.</p>` : ''}
       ${p.bad.map((t) => `<p style="margin-top:4px"><span class="t-work">Off:</span> ${t}</p>`).join('')}`).join('')}
-    ${st.links.length ? `<h3 style="margin-top:16px">How it fits together</h3>${st.links.map((t) => `<p style="margin-top:6px">${t}</p>`).join('')}` : ''}
-    ${st.first ? `<h3 style="margin-top:16px">Start here</h3><p style="margin-top:4px">${st.first.label}${st.first.drill ? `. Drill: ${st.first.drill}.` : '.'} Tap it under Position by position for the picture and steps.</p>` : ''}
+    </details>
     ${st.unsure ? `<p class="mute small" style="margin-top:12px">${st.unsure} ${st.unsure === 1 ? 'check was' : 'checks were'} too uncertain to judge and ${st.unsure === 1 ? 'is' : 'are'} left out.</p>` : ''}`;
 }
 const verdict = (c, r) => (r.status === 'good' ? c.good : r.side === 'low' ? c.low : c.high);

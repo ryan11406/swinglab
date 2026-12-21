@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { simulate } from './sim.js';
 import * as E from '../engine.js';
 import * as T from '../trends.js';
-import { swingStory } from '../story.js';
+import { swingStory, swingNarrative } from '../story.js';
 import { checkById, formatValue, formatRange, CHECKS } from '../checks.js';
 import { packTrack, unpackTrack } from '../store.js';
 
@@ -217,6 +217,17 @@ test('swing summary: phases, the loop pattern, early extension, uncertain checks
   assert.equal(st.first.label, 'Early extension at impact');
   assert.equal(st.unsure, 1);
   assert.equal(swingStory({ view: 'face', results: [r('f-sway', 'backswing', 'good')], priorities: [] }).headline, 'A clean swing by every check SwingLab could read.');
+});
+
+test('swing narrative uses golf terms and skips what it couldn’t read', () => {
+  const r = (id, position, status, side = null) => ({ id, position, status, side, level: 'high', severity: 1 });
+  const loop = swingNarrative({ view: 'dtl', results: [r('d-takehands', 'takeaway', 'work', 'high'), r('d-topplane', 'top', 'issue', 'high'), r('d-ott', 'downswing', 'good'), r('d-early', 'impact', 'issue', 'high')] }).join(' ');
+  for (const w of ['outside takeaway', 'steep', 'drop your hands', 'loop', 'early extension']) assert.ok(loop.includes(w), w);
+  assert.ok(!loop.includes('set up'), 'no setup readings, no setup sentence');
+  const ott = swingNarrative({ view: 'dtl', results: [r('d-takehands', 'takeaway', 'work', 'low'), r('d-ott', 'downswing', 'issue', 'high')] }).join(' ');
+  for (const w of ['inside takeaway', 'over the top', 'out-to-in']) assert.ok(ott.includes(w), w);
+  const face = swingNarrative({ view: 'face', results: [r('f-sway', 'backswing', 'issue', 'low'), r('f-impacthip', 'impact', 'work', 'low'), r('f-impactarm', 'impact', 'work', 'low')] }).join(' ');
+  for (const w of ['sway', 'hang back', 'chicken wing']) assert.ok(face.includes(w), w);
 });
 
 // ───────────── storage ─────────────

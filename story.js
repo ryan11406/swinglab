@@ -81,3 +81,77 @@ export function swingStory(swing) {
   }
   return { headline, phases, links, first, unsure };
 }
+
+/**
+ * The swing told the way a coach would say it, in golf terms: inside or outside takeaway, steep or flat,
+ * over the top or from the inside, early extension, sway, hang back. Returns paragraphs of plain text.
+ * Clauses whose checks weren't read confidently are left out rather than guessed.
+ */
+export function swingNarrative(swing) {
+  const sure = swing.results.filter((r) => r.level !== 'low');
+  const get = (id) => sure.find((r) => r.id === id);
+  const has = (...ids) => ids.some((id) => get(id));
+  const off = (id, side) => { const r = get(id); return !!r && r.status !== 'good' && (!side || r.side === side); };
+  const ok = (...ids) => ids.every((id) => get(id)?.status === 'good');
+  const out = [];
+  const join = (xs) => list(xs.filter(Boolean));
+
+  if (swing.view === 'dtl') {
+    // Setup
+    const aim = [['shoulders', 'd-shoulders'], ['hips', 'd-hips'], ['feet', 'd-feet']].filter(([, id]) => off(id)).map(([n, id]) => `${n} ${get(id).side === 'high' ? 'open' : 'closed'}`);
+    const posture = has('d-bend', 'd-knee') ? (ok('d-bend', 'd-knee') ? 'a good athletic posture' : 'a posture that needs a look (see Setup below)') : null;
+    if (posture || has('d-shoulders', 'd-hips', 'd-feet')) {
+      out.push(`You set up in ${posture || 'your usual posture'}${aim.length ? `, with your ${join(aim)} to your target line` : has('d-shoulders', 'd-hips', 'd-feet') ? ', lined up square' : ''}.${aim.some((a) => a.startsWith('shoulders open')) ? ' Open shoulders make an out-to-in, over-the-top swing more likely.' : ''}`);
+    }
+    // Going back
+    const take = !has('d-takehands') ? null : off('d-takehands', 'high') ? 'outside' : off('d-takehands', 'low') ? 'inside' : 'on a neutral line';
+    const steep = off('d-backplane', 'high') || off('d-topplane', 'high'), flat = off('d-backplane', 'low') || off('d-topplane', 'low');
+    const plane = !has('d-backplane', 'd-topplane') ? null : steep ? 'swing up steep, with your arms lifting above your shoulder line' : flat ? 'swing around flat, with your hands low and behind you' : 'swing up on plane';
+    const lostBack = off('d-takepost') || off('d-backposture') || off('d-topposture'), creep = off('d-topthrust', 'high');
+    if (take || plane) {
+      const extra = creep ? ', and your hips already start creeping toward the ball' : lostBack ? ', and your posture changes on the way up' : has('d-backposture', 'd-topposture') ? ', and you keep your posture' : '';
+      out.push(`${take ? (take === 'on a neutral line' ? 'You take it away on a neutral line' : `You have an ${take} takeaway`) : 'Going back you'}${plane ? `${take ? ' and ' : ' '}${plane}` : ''}${extra}.`);
+    }
+    // Coming down
+    if (has('d-ott', 'd-path')) {
+      const ott = off('d-ott', 'high') || off('d-path', 'high'), drop = off('d-ott', 'low');
+      const loop = (take === 'outside' || steep) && !ott;
+      let t = ott ? 'From the top your hands move out toward the ball instead of dropping down: you come over the top and steepen it, which points to an out-to-in path, the usual source of pulls and slices.'
+        : drop ? 'From the top you drop your hands a long way under your backswing and shallow it out. That points to an in-to-out path; this much drop can get the club stuck behind you, with blocks and hooks.'
+        : 'From the top you drop your hands into the slot, just under the way they went up, so the club shallows a little and you swing from the inside instead of over the top.';
+      if (loop) t += ` That makes it a loop: ${take === 'outside' ? 'out and up' : 'up steep'} going back, then dropping back inside coming down. It saves you from coming over the top, but it’s a compensation that needs good timing.`;
+      if (take === 'inside' && ott) t += ' Whipping it inside and then coming over the top is one of the most common patterns in golf.';
+      out.push(t);
+    }
+    // Impact
+    const ee = off('d-early', 'high') || off('d-downthrust', 'high'), standUp = off('d-impactposture', 'low');
+    if (has('d-early', 'd-downthrust', 'd-impactposture')) {
+      out.push(ee || standUp ? `Through impact you ${ee ? 'push your hips toward the ball' : ''}${ee && standUp ? ' and ' : ''}${standUp ? 'stand up out of your posture' : ''}: early extension. Your arms run out of room, your hands get pushed out and up, and you have to time it with your hands. Thin, heeled and shanked shots usually come from this.`
+        : 'Through impact you hold your posture and keep your hips back: no early extension.');
+    }
+    if (has('d-balance', 'd-follow')) out.push(ok('d-balance', 'd-follow') ? 'You stay in posture through the ball and finish balanced.' : off('d-balance') ? `You finish ${get('d-balance').side === 'low' ? 'falling back away from the ball' : 'tipping toward the ball'}.` : 'You spring up out of your posture right after impact.');
+  } else {
+    // Face-on
+    if (has('f-spine', 'f-stance')) out.push(`At address ${ok('f-spine', 'f-stance') ? 'your spine tilt and stance width are good' : 'your setup needs a look (see Setup below)'}.`);
+    const sway = off('f-sway', 'low') || off('f-topsway', 'low'), reverse = off('f-takehead', 'high') || off('f-topsway', 'high') || off('f-sway', 'high');
+    const fold = off('f-toparm', 'low');
+    if (has('f-sway', 'f-topsway', 'f-takehead', 'f-toparm')) {
+      out.push(`Going back you ${sway ? 'sway off the ball, sliding your hips away from the target instead of turning' : reverse ? 'shift toward the target instead of loading your trail side: a reverse pivot' : 'turn around a steady center without swaying'}${fold ? ', and your lead arm folds at the top' : has('f-toparm') ? ', keeping your lead arm wide' : ''}.`);
+    }
+    if (has('f-lead', 'f-downhip', 'f-impacthip', 'f-downhead', 'f-impacthead')) {
+      const armsFirst = off('f-lead', 'low'), hang = off('f-downhip', 'low') || off('f-impacthip', 'low'), slide = off('f-downhip', 'high') || off('f-impacthip', 'high');
+      const lunge = off('f-downhead', 'high') || off('f-impacthead', 'high'), fallBack = off('f-downhead', 'low') || off('f-impacthead', 'low');
+      const bits = [armsFirst && 'your arms start the downswing before your hips, which throws the club outside and over the top', hang && 'you hang back on your trail side', slide && 'your hips slide toward the target more than they turn', lunge && 'your head lunges toward the target, which steepens the swing', fallBack && 'your head falls back behind the ball'];
+      out.push(bits.some(Boolean) ? `Coming down, ${join(bits)}.` : 'Coming down your hips lead, get onto your lead side and your head stays behind the ball, just as it should.');
+    }
+    if (has('f-impactarm', 'f-lift', 'f-extend')) {
+      const bits = [off('f-impactarm', 'low') && 'a chicken wing (bent lead elbow)', off('f-lift', 'high') && 'standing up out of the shot', off('f-lift', 'low') && 'squatting into the ball', off('f-extend', 'low') && 'a trail arm that stays bent instead of extending'];
+      out.push(bits.some(Boolean) ? `Through impact there’s ${join(bits)}.` : 'Through impact your arms stay long and you hold your height.');
+    }
+    if (has('f-finish')) out.push(ok('f-finish') ? 'You finish on your lead side.' : get('f-finish').side === 'low' ? 'Your weight never fully gets through: you finish back between your feet.' : 'You finish past your lead foot, a sign of sliding or losing balance.');
+  }
+  const t = swing.tempo;
+  if (t && t.level !== 'low' && Number.isFinite(t.ratio)) out.push(t.ratio < 2.7 ? `Your tempo is quick (${t.ratio.toFixed(1)} to 1).` : t.ratio > 5.1 ? `Your tempo is slow back and fast down (${t.ratio.toFixed(1)} to 1).` : `Your tempo (${t.ratio.toFixed(1)} to 1) is in the tour range.`);
+  return out;
+}
+
