@@ -59,6 +59,19 @@ function gauge(c, r) {
   const at = (v) => E.clamp(((v - a) / (b - a)) * 100, 1.5, 98.5);
   return `<div class="gauge t-${r.level === 'low' ? 'unsure' : r.status}" role="img" aria-label="${esc(formatValue(c, r.value))}, target ${esc(formatRange(c))}"><i style="left:${at(lo)}%;width:${at(hi) - at(lo)}%"></i><b style="left:${at(r.value)}%"></b></div>`;
 }
+// When a new check is added, swings saved before it don't have it. Measure them again from their stored joints
+// (no video needed), once per app version.
+async function upgradeSwings() {
+  if (S.settings.read().measuredWith === VERSION) return;
+  const swings = await S.listSwings().catch(() => []);
+  for (const q of swings) {
+    const want = CHECKS.filter((c) => c.view === q.view).map((c) => c.id);
+    if (want.every((id) => q.results.some((r) => r.id === id))) continue;
+    try { const tr = await S.getTrack(q.id); if (tr) { Object.assign(q, remeasure(q, tr)); await S.saveSwing(q, null, null); } } catch {}
+  }
+  S.settings.write({ measuredWith: VERSION });
+}
+
 // Your chosen focus on Home: the last few readings as dots, newest last.
 function focusCard(swings) {
   const f = S.settings.read().focus, c0 = f && checkById[f];
@@ -196,6 +209,7 @@ const SCREENS = {
   },
 
   async home(_, live) {
+    await upgradeSwings();
     const [swings, jobs, heavy] = await Promise.all([S.listSwings(), S.listJobs().catch(() => []), Pose.heavyReady()]), last = swings[0];
     if (!live()) return;
     const p = last?.priorities[0], c = p && checkFor(p, last.club), r = p && last.results.find((m) => m.id === p), prefs = S.settings.read();
