@@ -431,7 +431,7 @@ export const voice = {
         u.onstart = () => { started = true; }; u.onend = () => end(true); u.onerror = () => end(false);
         speech = mine; synth.resume(); synth.speak(u);
         // Stuck speech must never hold anything up.
-        timer = setTimeout(() => { if (started) { timer = setTimeout(() => { end(false); synth.cancel(); }, 4500); } else { end(false); synth.cancel(); awakened = false; } }, 2000);
+        timer = setTimeout(() => { if (started) { timer = setTimeout(() => { end(false); synth.cancel(); }, 9000); } else { end(false); synth.cancel(); awakened = false; } }, 2000);
       } catch { end(false); }
     });
   },

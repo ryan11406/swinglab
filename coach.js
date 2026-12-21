@@ -77,8 +77,9 @@ export const clearMiss = (c, r) => r.status !== 'good' && r.level !== 'low' && r
  * What to say after a swing: { kind: 'miss', id, side, text }, { kind: 'good', text } or { kind: 'quiet' }.
  * swing: { results, view, club, stick }.
  * told: ids the setup check already called on this swing. body: speak hip depth and posture too.
+ * max: how many misses to say, biggest first. One per fault, and never the same words twice. id and side are the biggest's.
  */
-export function spokenCall({ results, view, club = 'iron', stick = null }, { told = [], body = false } = {}) {
+export function spokenCall({ results, view, club = 'iron', stick = null }, { told = [], body = false, max = 1 } = {}) {
   const quiet = { kind: 'quiet' }, misses = [], swingPart = [];
   let blocked = false;
   for (const r of results) {
@@ -89,11 +90,12 @@ export function spokenCall({ results, view, club = 'iron', stick = null }, { tol
     if (!clearMiss(c, r)) continue;
     const text = CUES[r.id]?.[r.side];
     if (!text || told.includes(r.id) || (unproven(c) && !body)) { blocked = true; continue; } // off, but not for saying
-    misses.push({ id: r.id, side: r.side, text, score: Math.min(r.severity, 2.5) * c.weight * r.conf * (1.16 - 0.02 * POSITIONS.indexOf(r.position)) });
+    misses.push({ id: r.id, side: r.side, text, family: c.family, score: Math.min(r.severity, 2.5) * c.weight * r.conf * (1.16 - 0.02 * POSITIONS.indexOf(r.position)) });
   }
   if (misses.length) {
-    const { id, side, text } = misses.sort((a, b) => b.score - a.score)[0];
-    return { kind: 'miss', id, side, text };
+    const said = [];
+    for (const m of misses.sort((a, b) => b.score - a.score)) if (said.length < max && !said.some((q) => q.family === m.family || q.text === m.text)) said.push(m);
+    return { kind: 'miss', id: said[0].id, side: said[0].side, text: said.map((m) => m.text).join('. ') };
   }
   if (blocked) return quiet;
   // Nothing clearly missed. Only call it good if enough of the swing was seen, the downswing and impact included.

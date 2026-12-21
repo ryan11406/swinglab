@@ -11,7 +11,7 @@ import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
 import { spokenCall, SetupWatcher } from './coach.js';
 
-const VERSION = '1.24';
+const VERSION = '1.25';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -45,7 +45,7 @@ const sound = {
 };
 // The voice: one short cue after each live swing, and one setup call before it.
 const voiceOn = () => S.settings.read().voice !== false && M.voice.supported;
-const callFor = (swing, told = []) => spokenCall(swing, { told, body: S.settings.read().voiceBody === true });
+const callFor = (swing, told = []) => spokenCall(swing, { told, body: S.settings.read().voiceBody === true, max: S.settings.read().voiceOne ? 1 : 3 });
 /** Starts the sounds and the voice. Call straight from a tap: iPhones allow neither without one. */
 const unlockAudio = () => { M.unlockSound(); if (voiceOn()) M.voice.unlock(); };
 /** Good and Bad buttons for a shot. Tap the lit one again to clear it. */
@@ -275,7 +275,7 @@ const SCREENS = {
         <button class="second" data-go="live" data-arg='${JSON.stringify({ view })}'>${icon('camera')}Use the live camera</button>
         <button class="second" data-go="live" data-arg='${JSON.stringify({ view, session: true })}'>${icon('camera')}Hands-free session</button>
       </div>
-      <p class="mute small" style="margin-top:12px">Hands-free: prop the phone up and keep hitting. Each swing is captured, analyzed and saved by itself, and you get one report for the session. One beep: ready. Two beeps: swing captured. Rising chime: analyzed and saved. Low tone: that swing couldn’t be used. With the voice on, it then says the biggest miss as a short swing thought, or “Good swing”. If it isn’t sure, you only hear the chime.</p>
+      <p class="mute small" style="margin-top:12px">Hands-free: prop the phone up and keep hitting. Each swing is captured, analyzed and saved by itself, and you get one report for the session. One beep: ready. Two beeps: swing captured. Rising chime: analyzed and saved. Low tone: that swing couldn’t be used. With the voice on, it then says your biggest misses as short swing thoughts, or “Good swing”. If it isn’t sure, you only hear the chime.</p>
       <p class="mute small" style="margin-top:10px">Once you’re still at the ball, it tells you if your setup is clearly off: ${face ? 'stance width and spine tilt from this angle' : 'forward bend and knee flex from this angle, plus alignment if you’ve marked your stick'}.</p>
       <p class="mute small" style="margin-top:20px">Pick one video to check its trim, or several to analyze them all in one go. SwingLab finds each swing and trims to it, and a clip with several swings is split up.</p>
       <p class="mute small" style="margin-top:10px">For the most accurate numbers, film with Slo-mo in the Camera app and upload it. The live camera runs at a lower frame rate, which is fine for quick checks between shots.</p>
@@ -1390,9 +1390,10 @@ const SCREENS = {
       <h2>Your data</h2><p class="mute">${swings.length} ${swings.length === 1 ? 'swing' : 'swings'} on this phone${mb ? `, using about ${mb < 1000 ? `${Math.round(mb)} MB` : `${(mb / 1000).toFixed(1)} GB`} with the app` : ''}. Deleting the SwingLab icon deletes them too, so save a backup now and then.</p>
       <div class="stack" style="margin-top:14px"><button class="second" id="save" ${swings.length ? '' : 'disabled'}>Save a backup</button><label class="second">Restore a backup<input type="file" id="load"></label></div>
       <div class="stack" style="margin-top:12px"><button class="second" data-go="cleanup" ${swings.length ? '' : 'disabled'}>Free up space</button></div>
-      <h2>Voice</h2><p class="mute">On the live camera, says what’s clearly off in your setup, and the biggest miss after each swing. It stays quiet when it isn’t sure. Uses the voice already on your phone.</p>
+      <h2>Voice</h2><p class="mute">On the live camera, says what’s clearly off in your setup, and the biggest misses after each swing. It stays quiet when it isn’t sure. Uses the voice already on your phone.</p>
       ${M.voice.supported ? `<div class="choice" id="vo" style="margin-top:12px"><button data-v="on" aria-pressed="${s.voice !== false}">Voice on</button><button data-v="off" aria-pressed="${s.voice === false}">Off</button></div>
       <div class="stack" style="margin-top:8px"><button class="second" id="vtest">Test the voice</button></div>
+      <h3 style="margin-top:18px">Misses to say after a swing</h3><div class="choice" id="vn" style="margin-top:8px"><button data-v="off" aria-pressed="${!s.voiceOne}">Up to 3</button><button data-v="on" aria-pressed="${!!s.voiceOne}">Just the biggest</button></div>
       <h3 style="margin-top:18px">Hip and posture calls, down the line</h3><p class="mute small" style="margin-top:4px">Off until you’ve checked them. These readings may be biased by the tracking. Analyze a tour player’s down-the-line swing first: if it isn’t flagged for hip depth, early extension or posture, turn them on.</p>
       <div class="choice" id="vb" style="margin-top:8px"><button data-v="on" aria-pressed="${s.voiceBody === true}">On</button><button data-v="off" aria-pressed="${s.voiceBody !== true}">Off</button></div>` : '<p class="small" style="margin-top:8px">This browser can’t speak, so you’ll hear chimes only.</p>'}
       <h2>Sound</h2><p class="mute">A chime when an analysis finishes, so you can set up your next shot without watching the screen. Take the phone off silent to hear it.</p>
@@ -1430,7 +1431,7 @@ const SCREENS = {
     }));
     $$('#snd button').forEach((b) => b.addEventListener('click', () => { S.settings.write({ sound: b.dataset.v === 'on' }); $$('#snd button').forEach((k) => k.setAttribute('aria-pressed', k === b)); if (b.dataset.v === 'on') { M.unlockSound(); sound.done(); } }));
     const pick = (id, key) => $$(`#${id} button`).forEach((b) => b.addEventListener('click', () => { S.settings.write({ [key]: b.dataset.v === 'on' }); $$(`#${id} button`).forEach((k) => k.setAttribute('aria-pressed', k === b)); if (key === 'voice' && b.dataset.v === 'off') M.voice.stop(); }));
-    pick('vo', 'voice'); pick('vb', 'voiceBody');
+    pick('vo', 'voice'); pick('vb', 'voiceBody'); pick('vn', 'voiceOne');
     $('#vtest')?.addEventListener('click', async () => { if (!(await M.voice.say('Drop to your pocket'))) toast('The voice didn’t play. Check the silent switch and volume, then try again'); });
     if (advanced) $('#adv').scrollIntoView();
     $('#test').addEventListener('click', () => { M.unlockSound(); M.tone(660, 880, 1320); toast('If you heard nothing, check the silent switch and volume'); });

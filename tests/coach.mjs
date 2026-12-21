@@ -35,6 +35,12 @@ test('the biggest miss is spoken as a short cue with no numbers', () => {
   const c = spokenCall({ view: 'dtl', results: readings('dtl', { 'd-ott': { severity: 2 }, 'd-balance': { severity: 1 } }) });
   assert.deepEqual([c.kind, c.id, c.text], ['miss', 'd-ott', 'Drop to your pocket']);
 });
+test('up to three misses are spoken, biggest first, one per fault and no words repeated', () => {
+  const results = readings('dtl', { 'd-early': { severity: 2.5 }, 'd-topthrust': { severity: 2.5 }, 'd-impactposture': { severity: 2.2, side: 'low' }, 'd-topposture': { severity: 1.5, side: 'low' }, 'd-takehands': { severity: 2 }, 'd-balance': { severity: 0.6 } });
+  assert.equal(spokenCall({ view: 'dtl', results }, { body: true, max: 3 }).text, 'Hips back. Stay in your posture. Hands in going back');
+  assert.equal(spokenCall({ view: 'dtl', results }, { body: true }).text, 'Hips back');
+  assert.equal(spokenCall({ view: 'dtl', results: readings('dtl', { 'd-takehands': { severity: 2 } }) }, { max: 3 }).text, 'Hands in going back');
+});
 test('just over the line, or an unsure reading, isn’t called', () => {
   const near = spokenCall({ view: 'dtl', results: readings('dtl', { 'd-ott': { severity: 0.3 } }) });
   assert.equal(near.kind, 'good');
