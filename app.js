@@ -9,7 +9,7 @@ import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 
-const VERSION = '1.7';
+const VERSION = '1.8';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -160,6 +160,7 @@ const SCREENS = {
     if (!live()) return;
     const p = last?.priorities[0], c = p && checkFor(p, last.club), r = p && last.results.find((m) => m.id === p), prefs = S.settings.read();
     const offer = !heavy && !prefs.accuracyAsked && swings.length > 0;
+    const fz = last ? T.focus(swings, { club: last.club || 'iron' }) : { items: [] }, top = fz.items[0];
     app.innerHTML = `
       <div class="hero"><h1>SwingLab</h1>${heroArt()}</div>
       ${jobs.length ? `<div class="card"><h3>${jobs.length} ${jobs.length === 1 ? 'video' : 'videos'} didn’t finish analyzing</h3><p class="mute small">iOS closed SwingLab before it was done. Swings already finished were kept.</p>
@@ -167,7 +168,8 @@ const SCREENS = {
       ${offer ? `<div class="card"><h3>More accurate tracking</h3><p class="mute small">A larger tracking model reads joints more reliably, especially when you’re small in the frame or partly hidden. It’s a one-time ${Pose.HEAVY_MB} MB download, and analysis takes about twice as long.</p>
         <div class="stack" style="margin-top:10px"><button class="second" data-go="settings">Set it up in Settings</button><button class="text" id="later">Not now</button></div></div>` : ''}
       <div class="stack"><button class="main" data-go="view">Analyze a swing</button></div>
-      ${c ? `<h2>Work on this next</h2><button class="next" data-go="results" data-arg='${JSON.stringify({ id: last.id })}'><strong>${c.label} ${IN[c.position]}</strong><strong class="t-${r.status}">${formatValue(c, r.value)}</strong><span class="p">${verdict(c, r)}</span></button>` : ''}
+      ${top ? `<h2>Your biggest misses</h2>${fz.items.map((it, k) => { const q = checkFor(it.id, last.club); return `<button class="next" data-go="focus" data-arg='${JSON.stringify({ club: last.club || 'iron' })}'><strong>${k + 1}. ${q.label} ${IN[q.position]}</strong><strong class="t-${it.issues * 2 >= it.misses ? 'issue' : 'work'}">${it.misses}/${it.n}</strong><span class="p">Missed in ${it.misses} of ${it.n} ${VIEW[q.view].toLowerCase()} swings, usually ${formatValue(q, it.typical)}${direction(q, it.typical) ? ` ${direction(q, it.typical)}` : ''}</span></button>`; }).join('')}
+        <div class="stack" style="margin-top:6px"><button class="second" data-go="focus" data-arg='${JSON.stringify({ club: last.club || 'iron' })}'>See drills for these</button></div>` : c ? `<h2>Work on this next</h2><button class="next" data-go="results" data-arg='${JSON.stringify({ id: last.id })}'><strong>${c.label} ${IN[c.position]}</strong><strong class="t-${r.status}">${formatValue(c, r.value)}</strong><span class="p">${verdict(c, r)}</span></button>` : ''}
       ${swings.length ? `<h2>Recent</h2>${groupedRows(swings, 4)}` : `<h2>Two camera angles, two sets of checks</h2><p class="mute">Face-on shows sway, weight shift and head movement. Down the line shows posture, early extension and hand path. Film both to get the full picture.</p>`}`;
     $('#resume')?.addEventListener('click', () => {
       M.unlockSound();
@@ -956,6 +958,40 @@ const SCREENS = {
     $('#off')?.addEventListener('click', () => apply(null));
   },
 
+  async focus(arg = {}, live) {
+    const every = await S.listSwings();
+    if (!live()) return;
+    const club = arg.club || every[0]?.club || 'iron', f = T.focus(every, { club }), hand = every[0]?.hand || 'right';
+    const when = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const chips = `<div class="choice" style="margin-top:16px" id="fc">${Object.entries(CLUBS).map(([k, t]) => `<button data-v="${k}" aria-pressed="${k === club}">${t}</button>`).join('')}</div>`;
+    let body;
+    if (!f.items.length) {
+      body = `<p class="lede">${f.n < 3 ? `This needs at least 3 ${CLUBS[club].toLowerCase()} swings from the last month. Analyze a few more and it fills in.` : `Nothing is missing often enough to single out in your last ${f.n} ${CLUBS[club].toLowerCase()} swings. Nice work.`}</p>`;
+    } else {
+      const shown = new Set();
+      body = `<p class="lede">Your biggest misses in the last ${f.n} ${CLUBS[club].toLowerCase()} swings${f.n > 1 ? ` (${when(f.from)}${T.dayKey(f.from) !== T.dayKey(f.to) ? ` to ${when(f.to)}` : ''})` : ''}. Ranked by how often you miss, by how much, and how much it matters. When two are close, the one earlier in the swing comes first, since it often causes later ones.</p>
+      ${f.items.map((it, k) => {
+        const c = checkFor(it.id, club), st = it.issues * 2 >= it.misses ? 'issue' : 'work', r = { status: st, side: it.side };
+        const ds = drillsFor(c, r), fresh = ds.filter((d) => !shown.has(d.key)), again = ds.filter((d) => shown.has(d.key));
+        ds.forEach((d) => shown.add(d.key));
+        return `<section class="miss">
+          <p class="mute small">${k + 1} · ${VIEW[c.view]}</p>
+          <h2 style="margin-top:2px">${c.label} ${IN[c.position]}</h2>
+          <p><strong class="t-${st}">Missed in ${it.misses} of ${it.n} ${VIEW[c.view].toLowerCase()} swings</strong><span class="mute"> · usually ${formatValue(c, it.typical)}${direction(c, it.typical) ? ` ${direction(c, it.typical)}` : ''}, target ${formatRange(c)}</span></p>
+          ${it.trend ? `<p class="small ${it.trend === 'better' ? 't-good' : 't-work'}" style="margin-top:4px">${it.trend === 'better' ? 'Missing less often in your newer swings.' : 'Missing more often in your newer swings.'}</p>` : ''}
+          <p style="margin-top:8px">${verdict(c, r)}</p>
+          ${fresh.map((d) => `<div class="drill"><h3>${d.name}</h3>${drillSVG(d.key, hand)}<p class="mute">${d.how}</p></div>`).join('')}
+          ${again.length ? `<p class="mute small" style="margin-top:8px">Also helps: ${again.map((d) => d.name).join(', ')}, above.</p>` : ''}
+          <button class="text" data-ex="${it.example}" data-check="${it.id}" data-pos="${c.position}">See it in your latest swing</button>
+        </section>`;
+      }).join('')}
+      <p class="mute small" style="margin-top:16px">Only readings SwingLab was reasonably sure of are counted. Some targets are coaching guidelines rather than tour data; tap a check in any swing to see which.</p>`;
+    }
+    app.innerHTML = `${bar('')}<h1>What to work on</h1>${chips}${body}`;
+    $$('#fc button').forEach((b) => b.addEventListener('click', () => go('focus', { club: b.dataset.v }, { keep: false })));
+    $$('[data-ex]').forEach((b) => b.addEventListener('click', () => go('timeline', { id: b.dataset.ex, position: b.dataset.pos, check: b.dataset.check })));
+  },
+
   async trends(arg = {}, live) {
     let { view = null, metric = null, span = 90, club = null } = arg;
     const every = await S.listSwings();
@@ -966,6 +1002,7 @@ const SCREENS = {
     const since = span ? Date.now() - span * 864e5 : 0, mine = all.filter((s) => s.view === view), inSpan = mine.filter((s) => s.date >= since);
     const days = new Set(mine.map((s) => T.dayKey(s.date))).size;
     const head = `<h1>Trends</h1>
+      <div class="stack" style="margin-top:12px"><button class="second" data-go="focus" data-arg='${JSON.stringify({ club: club || 'iron' })}'>What to work on: biggest misses and drills</button></div>
       <div class="choice" style="margin-top:16px" id="tc">${Object.entries(CLUBS).map(([k, t]) => `<button data-v="${k}" aria-pressed="${k === club}">${t}</button>`).join('')}</div>
       <div class="choice" id="tv">${[['face', 'Face-on'], ['dtl', 'Down the line']].map(([v, t]) => `<button data-v="${v}" aria-pressed="${v === view}">${t}</button>`).join('')}</div>`;
     if (mine.length < 2) {

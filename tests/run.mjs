@@ -181,6 +181,25 @@ test('session summary', () => {
   assert.equal(sum.top[0].id, 'f-topsway'); assert.equal(sum.top[0].n, 2); assert.equal(sum.tempo.median, 3.4);
 });
 
+test('what to work on: frequent, big, early misses rank first; one per family; drivers kept apart', () => {
+  const sw = (day, rs, club) => ({ id: `w${day}-${Math.random()}`, date: Date.UTC(2026, 11, day, 18), view: 'dtl', club, priorities: [], results: rs.map(([id, status, severity, side, value]) => ({ id, value, level: 'high', status, severity, side })) });
+  const swings = [];
+  for (let d = 1; d <= 8; d++) swings.push(sw(d, [
+    ['d-early', 'issue', 2, 'low', -3],                                  // every swing, far off
+    ['d-downthrust', d % 2 ? 'work' : 'good', 0.6, 'low', -2],         // same family as early extension
+    ['d-knee', d <= 2 ? 'work' : 'good', 0.5, 'high', 45],              // rare and small
+    ['d-ott', 'good', 0, null, 0],
+  ]));
+  swings.push(sw(9, [['d-ott', 'issue', 2.5, 'high', 4]], 'driver'));
+  const f = T.focus(swings, { club: 'iron' });
+  assert.equal(f.items[0].id, 'd-early');
+  assert.equal(f.items[0].misses, 8); assert.equal(f.items[0].side, 'low');
+  assert.ok(!f.items.some((it) => it.id === 'd-downthrust'), 'one per family');
+  assert.ok(!f.items.some((it) => it.id === 'd-ott'), 'driver swings stay out of the iron list');
+  assert.equal(f.items.find((it) => it.id === 'd-knee').trend, 'better');
+  assert.equal(T.focus(swings, { club: 'driver' }).items.length, 0, 'one driver swing is not enough');
+});
+
 // ───────────── storage ─────────────
 test('poses survive being packed for storage', () => {
   const { frames } = simulate({ view: 'face', fps: 30, lead: 0.2, tail: 0 });

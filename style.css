@@ -160,3 +160,8 @@ select, input[type="number"] { font: inherit; font-weight: 600; color: var(--cha
 .keybox summary::before { content: '▸'; display: inline-block; width: 1.1em; transition: transform .15s; }
 .keybox[open] summary::before { transform: rotate(90deg); }
 .keybox #guide { margin-top: 0; }
+
+/* What to work on */
+.miss { border-top: 1px solid var(--line); padding: 18px 0 8px; margin-top: 14px; }
+.miss .drill { border-top: 1px solid var(--line); padding: 12px 0 4px; margin-top: 12px; }
+.miss .drill h3 { margin: 0; }

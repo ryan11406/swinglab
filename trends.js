@@ -4,7 +4,7 @@
 // each check's target range, not just whether a number went up or down.
 
 import { CHECKS, checkById, checkFor } from './checks.js';
-import { median } from './engine.js';
+import { median, POSITIONS } from './engine.js';
 
 const DAY = 864e5;
 export const dayKey = (ms) => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
@@ -102,3 +102,40 @@ export const checkName = (id) => checkById[id]?.label || id;
 
 /** One club's swings. Swings from before the club was recorded count as iron. */
 export const ofClub = (swings, club) => swings.filter((s) => (s.club || 'iron') === club);
+
+/**
+ * The biggest misses across recent swings, for "What to work on".
+ * Looks at one club's swings from the last `days` days of practice (at most `max` swings), both camera angles.
+ * Each check is scored by how often it misses, how far, how much it matters, and how early in the swing it is
+ * (earlier faults tend to cause later ones). One per family, so three faces of the same fault don't crowd the list.
+ * Returns { items: [{ id, n, misses, issues, rate, severity, side, typical, score, trend, example }], n, from, to }.
+ * trend: 'better' | 'worse' | null, from the newer half of the readings against the older half.
+ */
+export function focus(swings, { club = 'iron', days = 30, max = 60, min = 3, top = 3 } = {}) {
+  const mine = ofClub(swings, club).sort((a, b) => b.date - a.date);
+  if (!mine.length) return { items: [], n: 0 };
+  const cut = dayKey(mine[0].date) - days * DAY, use = mine.filter((s) => s.date >= cut).slice(0, max);
+  const rows = [];
+  for (const c0 of CHECKS) {
+    const c = checkFor(c0.id, club);
+    const rs = use.map((s) => ({ s, r: s.results.find((r) => r.id === c.id && r.level !== 'low') })).filter((x) => x.r);
+    if (rs.length < min) continue;
+    const miss = rs.filter((x) => x.r.status !== 'good');
+    if (!miss.length) continue;
+    const lows = miss.filter((x) => x.r.side === 'low').length, side = lows * 2 >= miss.length ? 'low' : 'high';
+    const same = miss.filter((x) => x.r.side === side), rate = miss.length / rs.length;
+    const severity = miss.reduce((a, x) => a + Math.min(x.r.severity, 2.5), 0) / miss.length;
+    const half = Math.floor(rs.length / 2), rateOf = (xs) => xs.filter((x) => x.r.status !== 'good').length / xs.length;
+    const shift = rs.length >= 6 ? rateOf(rs.slice(half)) - rateOf(rs.slice(0, half)) : 0; // older minus newer: positive is fewer misses now
+    rows.push({
+      id: c.id, family: c.family, n: rs.length, misses: miss.length, issues: miss.filter((x) => x.r.status === 'issue').length,
+      rate, severity, side, typical: median(same.map((x) => x.r.value)),
+      score: rate * severity * c.weight * (1.16 - 0.02 * POSITIONS.indexOf(c.position)),
+      trend: shift >= 0.2 ? 'better' : shift <= -0.2 ? 'worse' : null,
+      example: same[0].s.id, // the most recent swing that shows it
+    });
+  }
+  const seen = new Set();
+  const items = rows.sort((a, b) => b.score - a.score).filter((r) => !seen.has(r.family) && seen.add(r.family)).slice(0, top);
+  return { items, n: use.length, from: use[use.length - 1].date, to: use[0].date };
+}
