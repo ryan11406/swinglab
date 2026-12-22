@@ -329,31 +329,22 @@ export const CHECKS = [
   {
     id: 'd-takehands', view: 'dtl', position: 'takeaway', label: 'Takeaway path', unit: 'in', range: [-4, 4], margin: 2.5, cap: 0.7, weight: 0.7, family: 'takeaway-path', source: 'guide', joints: [HANDS],
     value: (c) => c.handsAlong('address', 'takeaway'),
-    about: 'How far your hands move in toward your body or out toward the ball as you start back. Negative is in. The goal is close to straight back. This follows your hands, not the clubhead: hands that push out often whip the clubhead inside behind them, so check the club yourself on the video.',
+    about: 'How far your hands move in toward your body or out toward the ball as you start back. Negative is in. The goal is close to straight back. This follows your hands, not the clubhead: the club can be inside or outside while your hands go out. Club at P2 looks for that.',
     good: 'Your hands start back nearly straight, neither pulled in nor pushed out.',
     low: 'Your hands are pulling in behind you early. The club gets stuck behind you and often loops over the top on the way down.',
-    high: 'Your hands are pushing forward, out toward the ball, instead of going straight back. The clubhead often whips inside behind them, and that sets up a steep, over-the-top downswing.',
-    lowDrills: d('ballWall', 'wideTake'), highDrills: d('pocketStop', 'ballWall', 'towelChest'), draw: 'hand-path',
+    high: 'Your hands are pushing forward, out toward the ball, instead of going straight back. That takes your arms away from your turn and sets up a steep, over-the-top downswing.',
+    lowDrills: d('ballWall', 'wideTake'), highDrills: d('pocketStop', 'ballWall', 'towelChest'), draw: 'hands-out',
   },
   {
-    id: 'd-taketoes', view: 'dtl', position: 'takeaway', label: 'Hands past your toes', unit: 'in', signed: true, range: [-5, 8], margin: 3, cap: 0.7, weight: 0.65, family: 'takeaway-path', source: 'guide', trial: true, joints: [HANDS, 'TTo'],
-    value: (c) => c.along(c.toes(), c.hands('takeaway')),
-    about: 'With your hands about pocket high going back, how far they are past the line of your toes. Positive is out toward the ball. Coaches look for the hands roughly over the feet here, close to the trail leg. It’s a second look at the takeaway path that doesn’t depend on seeing your hands at setup. This follows your hands, not the clubhead.',
-    good: 'Your hands stay close to you, over your feet.',
-    low: 'Your hands are tucked well inside your toes, in behind you.',
-    high: 'Your hands are a long way out past your toes, away from your trail leg. That leaves your arms reaching, and the clubhead often gets pulled inside behind them.',
-    lowDrills: d('wideTake'), highDrills: d('pocketStop', 'towelChest'), draw: 'toe-line',
-  },
-  {
-    // The one check that looks for the club itself. Taken inside, the shaft shows as a long line running from the hands.
-    id: 'd-p2club', view: 'dtl', position: 'takeaway', label: 'Club inside at P2', unit: 'clock', range: [-20, 15], margin: 10, highOnly: true, when: 'miss', cap: 0.62, weight: 0.85, family: 'club-inside', source: 'guide', trial: true, joints: [HANDS],
+    // The one check that looks for the club itself. Taken inside or outside, the shaft shows as a long line from the hands.
+    id: 'd-p2club', view: 'dtl', position: 'takeaway', label: 'Club at P2', unit: 'clock', range: [-30, 15], margin: 12, when: 'miss', cap: 0.62, weight: 0.85, family: 'club-p2', source: 'guide', trial: true, joints: [HANDS],
     value: (c) => (!c.shaft ? NaN : c.shaft.none ? 0 : insideAngle(c.shaft.inches, c.club)),
     unseen: (c) => !!c.shaft?.none, marked: (c) => c.shaft?.by === 'you',
-    about: 'Where the club points when the shaft is level going back, known as P2. Picture a clock lying on the ground around you: the ball is at 12, and 3 is straight back along your toes. At 3 the club points at the camera and barely shows. At 4 it’s well inside, behind you. SwingLab looks for the shaft in the video, and it can only see it once it’s clearly inside, so not being flagged doesn’t prove you’re on line. Check that the line sits on your club; if not, mark the clubhead yourself.',
-    good: 'The club isn’t too far inside here.',
-    low: 'The club is well outside your hands here.',
+    about: 'Where the club points when the shaft is level going back, known as P2. Picture a clock lying on the ground around you: the ball is at 12, and 3 is straight back along your toes. At 3 the club points at the camera and barely shows. At 4 it’s well inside, behind you. At 1 it’s well outside, out over the ball. SwingLab looks for the shaft in the video, and it can only see it once it’s clearly one or the other, so not being flagged doesn’t prove you’re on line. Check that the line sits on your club; if not, mark the clubhead yourself.',
+    good: 'The club points back close to your toe line here.',
+    low: 'The club is well outside at P2, out over the ball instead of pointing back along your toes. It gets there when your hands push out and your wrists hinge the club up before your chest turns. From here it’s easy to come down steep.',
     high: 'The club is too far inside at P2, wrapped behind you instead of pointing back along your toes. From here it usually has to be lifted and thrown over the top, or it gets stuck behind you.',
-    lowDrills: d('wideTake'), highDrills: d('pocketStop', 'ballWall', 'wideTake'), draw: 'club-line',
+    lowDrills: d('pocketStop', 'wideTake', 'towelChest'), highDrills: d('pocketStop', 'ballWall', 'wideTake'), draw: 'club-line',
   },
   {
     id: 'd-takelift', view: 'dtl', position: 'takeaway', label: 'Hands lifting', unit: '°', range: [5, 38], margin: 8, cap: 0.55, weight: 0.6, family: 'takeaway-lift', source: 'guide', trial: true, estimate: true, joints: [HANDS],
@@ -545,7 +536,7 @@ export function formatValue(check, v) {
   return `${r ? sign : ''}${r}${check.unit}`;
 }
 export function formatRange(check) {
-  if (check.unit === 'clock') return `${clock(check.range[1])} or earlier`;
+  if (check.unit === 'clock') return `${clock(check.range[0])} to ${clock(check.range[1])}`;
   if (check.aim) return `within ${check.range[1]}° of parallel`;
   const n = (v) => (check.unit === '×' ? v.toFixed(1) : `${v < 0 ? '−' : ''}${Math.round(Math.abs(v) * (check.unit === 'in' ? 2 : 1)) / (check.unit === 'in' ? 2 : 1)}`);
   const u = check.unit === 'in' ? '\u00a0in' : check.unit; // no break before the unit

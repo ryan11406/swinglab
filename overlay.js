@@ -154,11 +154,10 @@ export function drawOverlay(ctx, o) {
     strong(extend(h, q, 0, 0.45), COLOR.chalk, 2.2); strong([[x0, w[1]], w], c, 3); ring(w, c);
     label('Chest line', q[0] + 6 * u, q[1] - 22 * u, COLOR.chalk);
   }
-  if (d === 'toe-line') {
-    // Straight up from where your toes were at setup.
-    const a = mid(P('LTo', A), P('TTo', A)), w = hands();
-    line([[a[0], a[1]], [a[0], w[1] - 0.05]], COLOR.club, 1.4, [4, 4], 0.95); strong([[a[0], w[1]], w], c, 3); ring(w, c);
-    label('Toe line', a[0] + 6 * u, (a[1] + w[1]) / 2, COLOR.club);
+  if (d === 'hands-out') {
+    // How far the hands have moved in or out: from where they started to where they are.
+    const a = hands(A), w = hands();
+    strong([[a[0], w[1]], w], c, 3); line([[a[0], w[1] - 0.02], [a[0], w[1] + 0.02]], c, 2.4); ring(w, c);
   }
   if (d === 'club-line' && o.shaft?.to) {
     strong([o.shaft.from, o.shaft.to], c, 2.6); ring(o.shaft.to, c, 6); ring(hands(), c, 4);
@@ -181,14 +180,6 @@ export function drawOverlay(ctx, o) {
     line([a, r0], COLOR.club, 1.1, [3, 3], 0.9); line([a, r1], COLOR.club, 1.1, [3, 3], 0.9);
     label('Drop zone', (r0[0] + r1[0]) / 2 - 30 * u, Math.max(r0[1], r1[1]) + 14 * u, COLOR.club);
     strong([a, b], c, 2.6); ring(b, c);
-  }
-  if (d === 'hand-path' && o.track && o.perIn && o.focus.position === 'takeaway' && view !== 'face') {
-    // Where your hands should be at the takeaway: the check's target, measured from your hands at address.
-    const a = hands(o.track[o.pos.address]), [lo, hi] = o.focus.range, x0 = a[0] + lo * s * o.perIn, x1 = a[0] + hi * s * o.perIn;
-    const y0 = a[1] - 14 * o.perIn, y1 = a[1] + 3 * o.perIn, L = Math.min(x0, x1), Rr = Math.max(x0, x1);
-    ctx.save(); ctx.globalAlpha = 0.2; ctx.fillStyle = COLOR.club; ctx.fillRect(L, y0, Rr - L, y1 - y0); ctx.restore();
-    line([[L, y0], [L, y1]], COLOR.club, 1.1, [3, 3], 0.9); line([[Rr, y0], [Rr, y1]], COLOR.club, 1.1, [3, 3], 0.9);
-    label('Hands target', L, y0 - 12 * u, COLOR.club);
   }
   if (d === 'hand-path' && o.track) {
     const path = (a, b) => o.track.slice(a, b + 1).map((f) => hands(f));

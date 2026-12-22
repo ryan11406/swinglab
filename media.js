@@ -1,6 +1,6 @@
 // Reading frames out of a video, and recording from the camera.
 import { startPose, restartPose, detect } from './pose.js';
-import { analyze, measure, makeContext, findSwings, clamp, median, POSITIONS } from './engine.js';
+import { analyze, atShaft, measure, makeContext, findSwings, clamp, median, POSITIONS } from './engine.js';
 import { findShafts, shaftAtP2, VIEWPORT } from './clubfind.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -244,12 +244,13 @@ export async function analyzeClip(blob, { view, hand, heightIn, range, scan, sti
     step(0.94, 'Measuring each position');
     const thumbs = {};
     for (const name of POSITIONS) thumbs[name] = await still(v, r.track[r.pos[name]].t);
-    if (r.ok && view === 'dtl') {
+    if (r.ok) {
       step(0.98, 'Looking for the club');
-      const shaft = await findClub(v, r.track, r.pos, { hand, heightIn, stopped }).catch(() => null); stop();
+      const shaft = await findClub(v, r.track, r.pos, { view, hand, heightIn, stopped }).catch(() => null); stop();
       if (shaft) {
-        Object.assign(r, { shaft }, measure(r.track, r.pos, { ...opts, realFps: r.realFps, quality: r.problems, timing: r.timing, shaft }));
-        if (shaft.to) thumbs.club = await still(v, r.track[shaft.i].t);
+        const pos = atShaft(r.pos, shaft, r.track.length);
+        Object.assign(r, { shaft, pos }, measure(r.track, pos, { ...opts, realFps: r.realFps, quality: r.problems, timing: r.timing, shaft }));
+        if (shaft.to) thumbs.takeaway = await still(v, r.track[pos.takeaway].t);
       }
     }
     step(1, 'Done');
@@ -258,16 +259,18 @@ export async function analyzeClip(blob, { view, hand, heightIn, range, scan, sti
 }
 
 /**
- * Looks for the club around P2 in an open video, down the line. Returns { i, from, to, inches } in picture heights, with i
- * the frame it was seen in, { none: true } if it looked and nothing was clearly inside, or null when you're too small in
+ * Looks for the club around P2, the moment the shaft is level going back. Face-on it points straight away from the target
+ * there. Down the line it only shows when it's inside or outside. Returns { i, from, to, inches } in picture heights and
+ * inches (positive inside, negative outside), with i
+ * the frame it was seen in, { none: true } if it looked and nothing was clearly inside or outside, or null when you're too small in
  * the picture to look.
  */
-export async function findClub(v, track, pos, { hand = 'right', heightIn = 70, stopped = () => false } = {}) {
-  const c = makeContext(track, pos, { view: 'dtl', hand, heightIn }), V = VIEWPORT, away = -c.sign, H = v.videoHeight, pxIn = H / c.inch;
+export async function findClub(v, track, pos, { view = 'dtl', hand = 'right', heightIn = 70, stopped = () => false } = {}) {
+  const c = makeContext(track, pos, { view, hand, heightIn }), V = VIEWPORT, away = -c.sign, H = v.videoHeight, pxIn = H / c.inch;
   if (pxIn < 4.5) return null;
-  // From a third of the way into the takeaway to halfway up to lead-arm-level, wherever the shaft passes level.
-  const a = Math.round(pos.address + (pos.takeaway - pos.address) * 0.35), b = Math.round(pos.takeaway + (pos.backswing - pos.takeaway) * 0.5), ks = [];
-  const gap = Math.max(1, Math.ceil((b - a) / 14)); for (let k = a; k <= b; k += gap) ks.push(k);
+  // From just after the start to most of the way up to lead-arm-level, wherever the shaft passes level.
+  const a = Math.round(pos.address + (pos.backswing - pos.address) * 0.12), b = Math.round(pos.address + (pos.backswing - pos.address) * 0.85), ks = [];
+  const gap = Math.max(1, Math.ceil((b - a) / 28)); for (let k = a; k <= b; k += gap) ks.push(k);
   if (ks.length < 5) return null;
   const mid = c.hands('takeaway'), left = away < 0 ? V.back : V.front, x0 = mid[0] * H - left * pxIn, y0 = mid[1] * H - V.up * pxIn;
   const cv = document.createElement('canvas'); cv.width = (V.back + V.front) * V.perIn; cv.height = (V.up + V.down) * V.perIn;
@@ -280,9 +283,9 @@ export async function findClub(v, track, pos, { hand = 'right', heightIn = 70, s
     g.setTransform(k, 0, 0, k, -x0 * k, -y0 * k); g.drawImage(v, 0, 0);
     const h = c.hands(i); frames.push({ img: g.getImageData(0, 0, cv.width, cv.height), hands: [(h[0] * H - x0) * k, (h[1] * H - y0) * k] });
   }
-  const p = shaftAtP2(findShafts(frames, { away })); if (!p) return { none: true };
-  const back = ([x, y]) => [(x / k + x0) / H, (y / k + y0) / H], i = ks[p.k], to = back(p.to);
-  return { i, from: back(p.from), to, inches: (c.hands(i)[0] - to[0]) * c.sign * c.inch };
+  const p = shaftAtP2(findShafts(frames, { away, sides: view === 'face' ? [1] : [1, -1] })); if (!p) return { none: true, both: true };
+  const back = ([x, y]) => [(x / k + x0) / H, (y / k + y0) / H], i = ks[p.k];
+  return { i, both: true, from: back(p.from), to: back(p.to), inches: p.side * p.length * Math.cos((p.angle * Math.PI) / 180) };
 }
 
 /** A small picture of one moment. */

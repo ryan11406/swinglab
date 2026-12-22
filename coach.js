@@ -22,7 +22,7 @@ export const unproven = (c) => c.view === 'dtl' && UNPROVEN.has(c.family);
 /** What can be switched off in Settings, by the faults it covers. Hip and posture calls have their own switch. */
 export const TOPICS = {
   setup: ['Setup and alignment', ['setup-tilt', 'stance', 'setup-bend', 'setup-knee', 'alignment']],
-  back: ['Takeaway and backswing', ['takeaway-path', 'club-inside', 'takeaway-lift', 'arm-plane', 'lead-arm-back', 'head-back', 'sway']],
+  back: ['Takeaway and backswing', ['takeaway-path', 'club-p2', 'takeaway-lift', 'arm-plane', 'lead-arm-back', 'head-back', 'sway']],
   down: ['Downswing hands', ['over-the-top', 'shallow']],
   through: ['Weight shift, impact and finish', ['hip-shift', 'head-down', 'lead-arm-impact', 'lift', 'extension', 'finish']],
 };
@@ -55,8 +55,7 @@ export const CUES = {
   'd-hips': { low: 'Square your hips', high: 'Square your hips' },
   'd-shoulders': { low: 'Square your shoulders', high: 'Square your shoulders' },
   'd-takehands': { low: 'Hands out going back', high: 'Hands in going back' },
-  'd-taketoes': { low: 'Hands out going back', high: 'Hands in going back' },
-  'd-p2club': { high: 'Keep it in front of you' },
+  'd-p2club': { low: 'Turn it back, not up', high: 'Keep it in front of you' },
   'd-takelift': { high: 'Turn, don’t lift' },
   'd-takepost': { low: 'Stay in your posture', high: 'Keep your chest up' },
   'd-backposture': { low: 'Stay in your posture', high: 'Keep your chest up' },

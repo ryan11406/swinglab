@@ -433,6 +433,12 @@ export function checkQuality(track, pos, { view, hand, luma = 120, coverage = 1,
 // ───────────── measuring ─────────────
 
 /** The readings to show for a swing. Checks that only appear when something is wrong are left out when nothing is. */
+/**
+ * The takeaway is where the shaft is level going back. Hand height only guesses at that, and guesses late for anyone who
+ * hinges the club up early, so when the club was seen in the video, the takeaway moves to the frame where it was level.
+ * One you set by hand is left alone. Returns the positions to use.
+ */
+export const atShaft = (pos, shaft, count, corrected = {}) => (!Number.isFinite(shaft?.i) || corrected?.takeaway ? pos : movePosition(pos, 'takeaway', shaft.i, count) || pos);
 export const shown = (swing) => swing.results.filter((r) => !r.quiet);
 
 const FAST = new Set(['transition', 'downswing', 'impact', 'follow']);
@@ -470,7 +476,6 @@ export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, w
   const head = (n) => mid(pt(n, 'LEar'), pt(n, 'TEar')), hands = (n) => bestOf(pt(n, 'LWr'), pt(n, 'TWr'));
   const along = (a, b) => (b[0] - a[0]) * sign * inch; // toward the target face-on, toward the ball down the line
   const world = (n, j) => at(n).w?.[R[j]];
-  const toes = () => mid(pt('address', 'LTo'), pt('address', 'TTo')); // where you planted them: the trail foot can roll later
   /**
    * How far the hands moved sideways between two moments, following the same wrist in both. Down the line the lead
    * wrist is often hidden at setup and seen later, and the wrists are a few inches apart on the grip: switching from
@@ -572,7 +577,7 @@ export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, w
     shoulders: () => settled(jw('LSh'), jw('TSh')) - ref,
     stick: ref,
   };
-  return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, along, handsAlong, toes, handsLeave, levelDown, pastSpine, pastBicep, shaft, club, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
+  return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, along, handsAlong, handsLeave, levelDown, pastSpine, pastBicep, shaft, club, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
 }
 
 // How wrong the timing of a fast position can easily be: about one frame at 60 a second.

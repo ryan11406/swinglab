@@ -40,7 +40,7 @@ export function swingStory(swing) {
   // How the pieces fit together. Only patterns the readings clearly show.
   const links = [];
   if (swing.view === 'dtl') {
-    const steepBack = off('d-takehands', 'high') || off('d-taketoes', 'high') || off('d-takelift', 'high') || off('d-backplane', 'high') || off('d-topplane', 'high');
+    const steepBack = off('d-takehands', 'high') || off('d-takelift', 'high') || off('d-backplane', 'high') || off('d-topplane', 'high');
     const flatBack = off('d-backplane', 'low') || off('d-topplane', 'low');
     const overTop = off('d-ott', 'high') || off('d-path', 'high') || off('d-chesthands', 'high');
     const insideDown = get('d-ott') && !overTop;
@@ -105,15 +105,15 @@ export function swingNarrative(swing) {
     }
     // Going back
     // Hands, not the club: hands that push out usually leave the clubhead behind them, inside. So never "an outside takeaway".
-    const out1 = off('d-takehands', 'high') || off('d-taketoes', 'high'), lifts = off('d-takelift', 'high');
-    const take = !has('d-takehands', 'd-taketoes') ? null : out1 ? 'out' : off('d-takehands', 'low') ? 'in' : 'straight';
+    const out1 = off('d-takehands', 'high'), lifts = off('d-takelift', 'high');
+    const take = !has('d-takehands') ? null : out1 ? 'out' : off('d-takehands', 'low') ? 'in' : 'straight';
     const steep = off('d-backplane', 'high') || off('d-topplane', 'high'), flat = off('d-backplane', 'low') || off('d-topplane', 'low');
     const plane = !has('d-backplane', 'd-topplane') ? null : steep ? 'swing up steep, with your arms lifting above your shoulder line' : flat ? 'swing around flat, with your hands low and behind you' : 'swing up on plane';
     const lostBack = off('d-takepost') || off('d-backposture') || off('d-topposture'), creep = off('d-topthrust', 'high');
     if (take || plane) {
       const extra = creep ? ', and your hips already start creeping toward the ball' : lostBack ? ', and your posture changes on the way up' : has('d-backposture', 'd-topposture') ? ', and you keep your posture' : '';
       const start = { out: `Your hands push out toward the ball${lifts ? ' and lift' : ''} in the takeaway`, in: 'Your hands pull inside, in behind you, in the takeaway', straight: lifts ? 'Your hands lift in the takeaway instead of going back with your turn' : 'Your hands start back nearly straight' }[take];
-      out.push(`${take ? start : 'Going back you'}${plane ? `${take ? ', and you ' : ' '}${plane}` : ''}${extra}.${off('d-p2club', 'high') ? ' By the time the shaft is level, the club is too far inside, wrapped behind you.' : take === 'out' ? ' Hands that go out often leave the clubhead whipped inside behind them, so check the club on the video.' : ''}`);
+      out.push(`${take ? start : 'Going back you'}${plane ? `${take ? ', and you ' : ' '}${plane}` : ''}${extra}.${off('d-p2club', 'high') ? ' By the time the shaft is level, the club is too far inside, wrapped behind you.' : off('d-p2club', 'low') ? ' By the time the shaft is level, the club is well outside, picked up over the ball instead of turned back.' : ''}`);
     }
     // Coming down
     if (has('d-ott', 'd-path', 'd-pocket', 'd-chesthands')) {

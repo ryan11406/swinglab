@@ -37,8 +37,8 @@ test('quiet checks stay out of the list, the ranking and the summary, and hands 
 // ───────────── takeaway ─────────────
 test('takeaway: hands out and hands lifting are told apart', () => {
   const ok = swing(), out = swing({ change: { plane: bump(0, 0.6, 22) } }), up = swing({ change: { ext: bump(0, 0.55, -0.25) } });
-  for (const id of ['d-takehands', 'd-taketoes', 'd-takelift']) assert.equal(get(ok, id).status, 'good', id);
-  assert.notEqual(get(out, 'd-takehands').status, 'good'); assert.notEqual(get(out, 'd-taketoes').status, 'good'); assert.equal(get(out, 'd-takelift').status, 'good');
+  for (const id of ['d-takehands', 'd-takelift']) assert.equal(get(ok, id).status, 'good', id);
+  assert.notEqual(get(out, 'd-takehands').status, 'good'); assert.equal(get(out, 'd-takelift').status, 'good');
   assert.notEqual(get(up, 'd-takelift').status, 'good'); assert.equal(get(up, 'd-takehands').status, 'good');
 });
 test('lifting reads about the same from either angle', () => {
@@ -50,11 +50,11 @@ test('lifting reads about the same from either angle', () => {
 // ───────────── the club at P2 ─────────────
 // A drawn takeaway: grass, a body, a mat edge and a stick that stay put, and a shaft that sweeps up through level.
 let sd = 5; const rnd = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
-const drawn = ({ inside = 0, away = -1, steps = [-55, -40, -26, -13, 0, 13, 26, 40, 55] } = {}) => {
-  const W = 308, H = 252, per = 7, hands = [away < 0 ? 252 : 56, 126];
+const drawn = ({ inside = 0, away = -1, gap = 0, steps = [-55, -40, -26, -13, 0, 13, 26, 40, 55] } = {}) => {
+  const W = 574, H = 252, per = 7, hands = [287, 126]; // negative inside: out toward the ball. gap: how far short of the real hands the tracked ones are
   return steps.map((up) => {
-    const data = new Uint8ClampedArray(W * H * 4), L = 32 * per * Math.sin((inside * Math.PI) / 180), a = (up * Math.PI) / 180;
-    const g = [hands[0], hands[1] + 3 * per], tip = [g[0] + away * L * Math.cos(a), g[1] - L * Math.sin(a)];
+    const data = new Uint8ClampedArray(W * H * 4), L = 32 * per * Math.sin((inside * Math.PI) / 180), rise = Math.abs(L), a = (up * Math.PI) / 180;
+    const g = [hands[0] - away * gap * per * (inside < 0 ? 1 : -1), hands[1] + 3 * per], tip = [g[0] + away * L * Math.cos(a), g[1] - rise * Math.sin(a)];
     const near = (x, y, p, q, w) => { const dx = q[0] - p[0], dy = q[1] - p[1], k = Math.max(0, Math.min(1, ((x - p[0]) * dx + (y - p[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - p[0] - k * dx, y - p[1] - k * dy) < w; };
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       let c = [96, 140, 80];
@@ -70,20 +70,32 @@ const drawn = ({ inside = 0, away = -1, steps = [-55, -40, -26, -13, 0, 13, 26, 
 test('a club well inside is found and measured, for both hands', () => {
   for (const away of [-1, 1]) for (const inside of [25, 34, 45]) {
     const p = shaftAtP2(findShafts(drawn({ inside, away }), { away }));
-    assert.ok(p, `${inside}° found`); assert.ok(Math.abs(insideAngle(p.length) - inside) < 7, `${inside}° read ${insideAngle(p.length)}`);
+    assert.ok(p, `${inside}° found`); assert.ok(p.side === 1 && Math.abs(insideAngle(p.length) - inside) < 7, `${inside}° read ${insideAngle(p.length)}`);
     assert.ok(Math.abs(p.angle) < 8, 'the frame where the shaft is level');
+  }
+});
+test('a club well outside is found too, even when the tracked hands are several inches short of the real ones', () => {
+  for (const away of [-1, 1]) for (const gap of [0, 6]) for (const inside of [-35, -60]) {
+    const p = shaftAtP2(findShafts(drawn({ inside, away, gap }), { away }));
+    assert.ok(p, `${inside}° found, gap ${gap}`); assert.equal(p.side, -1); assert.ok(insideAngle(-p.length) < -24, `${inside}° read ${insideAngle(-p.length)}`);
   }
 });
 test('on line, nearly on line or no club: nothing is claimed', () => {
   for (const inside of [0, 4, 9]) for (let k = 0; k < 4; k++) assert.equal(shaftAtP2(findShafts(drawn({ inside }))), null, `${inside}°`);
 });
 test('one stray line in a single frame isn’t a club', () => {
-  const f = drawn({ inside: 0 }), one = drawn({ inside: 34 }); f[4] = one[4];
-  assert.equal(shaftAtP2(findShafts(f)), null);
+  for (const inside of [34, -50]) { const f = drawn({ inside: 0 }), one = drawn({ inside }); f[4] = one[4]; assert.equal(shaftAtP2(findShafts(f)), null); }
 });
-test('the club check: clock times, only shown when it’s inside, and not seen isn’t a reading', () => {
-  assert.deepEqual([0, 15, 30, 44, -30].map(clock), ['3:00', '3:30', '4:00', '4:30', '2:00']);
-  const c = checkById['d-p2club']; assert.equal(formatValue(c, 31), '4:00'); assert.equal(formatRange(c), '3:30 or earlier');
+test('the takeaway moves to where the shaft is level, unless you set it, and stays in order', () => {
+  const r = swing(), n = r.track.length, i = r.pos.takeaway - 3;
+  assert.equal(E.atShaft(r.pos, { i }, n).takeaway, i); assert.equal(E.atShaft(r.pos, { i }, n, { takeaway: true }).takeaway, r.pos.takeaway);
+  assert.equal(E.atShaft(r.pos, { none: true }, n), r.pos); assert.equal(E.atShaft(r.pos, { i: r.pos.top }, n), r.pos, 'out of order: left alone');
+  assert.equal(E.atShaft(r.pos, null, n), r.pos);
+});
+test('the club check: clock times, only shown when it’s clearly off, and not seen isn’t a reading', () => {
+  assert.deepEqual([0, 15, 30, 44, -30, -76, -90].map(clock), ['3:00', '3:30', '4:00', '4:30', '2:00', '12:30', '12:00']);
+  const c = checkById['d-p2club']; assert.equal(formatValue(c, 31), '4:00'); assert.equal(formatRange(c), '2:00 to 3:30');
+  const out = get(swing({}, { shaft: { i: 1, inches: -31 } }), 'd-p2club'); assert.deepEqual([out.status, out.side, out.quiet], ['issue', 'low', undefined]);
   assert.equal(get(swing(), 'd-p2club'), undefined, 'never looked');
   const bad = get(swing({}, { shaft: { i: 1, inches: 18 } }), 'd-p2club'), none = get(swing({}, { shaft: { none: true } }), 'd-p2club');
   assert.equal(bad.status, 'issue'); assert.equal(bad.quiet, undefined);
@@ -96,13 +108,13 @@ test('the club check: clock times, only shown when it’s inside, and not seen i
 test('the summary never calls hands moving out an outside takeaway, and names the club only when it was seen', () => {
   const r = (id, side) => ({ id, position: 'takeaway', status: 'issue', side, level: 'high', severity: 2 });
   const hands = swingNarrative({ view: 'dtl', results: [r('d-takehands', 'high')] }).join(' '), club = swingNarrative({ view: 'dtl', results: [r('d-takehands', 'high'), r('d-p2club', 'high')] }).join(' ');
-  assert.ok(!/outside takeaway/.test(hands) && /check the club/.test(hands)); assert.ok(/too far inside/.test(club));
+  assert.ok(!/outside takeaway|inside/.test(hands)); assert.ok(/too far inside/.test(club));
 });
 
 // ───────────── what gets said ─────────────
 const reads = (off = {}) => CHECKS.filter((c) => c.view === 'dtl').map((c) => ({ id: c.id, position: c.position, value: 0, conf: 0.6, level: 'medium', status: off[c.id] ? 'issue' : 'good', severity: off[c.id] ? 2 : 0, side: off[c.id] ? 'high' : null }));
 test('new checks are shown but not spoken until they’re switched on, and block "Good swing"', () => {
-  for (const id of ['d-p2club', 'd-takelift', 'd-taketoes', 'd-chesthands']) {
+  for (const id of ['d-p2club', 'd-takelift', 'd-chesthands']) {
     const q = spokenCall({ view: 'dtl', results: reads({ [id]: 1 }) });
     assert.equal(q.kind, 'quiet', id); assert.deepEqual(q.held, [id]);
     assert.equal(spokenCall({ view: 'dtl', results: reads({ [id]: 1 }) }, { fresh: true }).kind, 'miss', id);
