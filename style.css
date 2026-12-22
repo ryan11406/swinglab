@@ -244,8 +244,8 @@ details.drill { border-top: 0 !important; margin-top: 0 !important; padding: 0 !
 /* A reading that isn't solid */
 .rough { display: inline-block; padding: 0 7px; border-radius: 7px; background: var(--line); color: var(--chalk); font-size: 13px; font-weight: 650; line-height: 1.55; }
 
-/* Start here */
-.card.start h3 { font-size: 22px; letter-spacing: -0.015em; margin: 2px 0 6px; } .sum { margin-top: 12px; border-top: 0; }
+/* Swing summary, folded */
+.sum { margin-top: 12px; border-top: 0; }
 
 /* Drill: how many in a row */
 .cam .streak { position: absolute; left: 0; right: 0; top: calc(var(--top) + 142px); z-index: 4; display: grid; justify-items: center; text-align: center; pointer-events: none; text-shadow: 0 2px 12px #000; }

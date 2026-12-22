@@ -9,9 +9,9 @@ import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
-import { spokenCall, SetupWatcher, CUES, TOPICS, drillResult, drillStep, framing, phoneTilt, FramingHelp } from './coach.js';
+import { spokenCall, SetupWatcher, TOPICS, drillResult, drillStep, framing, phoneTilt, FramingHelp } from './coach.js';
 
-const VERSION = '1.30';
+const VERSION = '1.31';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -138,14 +138,6 @@ function storyHTML(s) {
 function alsoOff(s) {
   const ids = E.others(s); if (!ids.length) return '';
   return `<h2>Also off</h2><ul class="rows">${ids.map((id) => { const c = checkFor(id, s.club), r = s.results.find((m) => m.id === id); return `<li><button class="check" data-check="${id}">${mark(r.status)}<h3>${checkTitle(c)}</h3><span class="v t-${r.status}">${formatValue(c, r.value)}</span><span class="d">Target ${formatRange(c)}</span></button></li>`; }).join('')}</ul>`;
-}
-/** The one thing to fix first, at the top of a swing's results. */
-function startHere(s) {
-  const st = swingStory(s), id = s.priorities[0], c = id && checkFor(id, s.club), r = c && s.results.find((m) => m.id === id);
-  if (!r) return `<div class="card"><p>${st.headline}</p></div>`;
-  const say = !s.tour && voiceOn() && callFor(s).text;
-  return `<div class="card start"><p class="mute small">Start here</p><h3>${CUES[id]?.[r.side] || checkTitle(c)}</h3><p>${CUES[id]?.[r.side] ? `Your biggest miss: ${lower(checkTitle(c))}` : 'Your biggest miss on this swing'}${st.first?.drill ? `. Try the ${lower(st.first.drill).replace(/ drill$/, '')} drill` : ''}.</p>
-    <div class="pairs"><button class="second" data-go="drill" data-arg='${JSON.stringify({ id, side: r.side, club: s.club || 'iron' })}'>Practice it</button>${say ? `<button class="second" data-say="${esc(say)}">Say it again</button>` : ''}</div></div>`;
 }
 const verdict = (c, r) => (r.status === 'good' ? c.good : r.side === 'low' ? c.low : c.high);
 const drillsFor = (c, r) => (r.status === 'good' ? [] : r.side === 'low' ? c.lowDrills : c.highDrills);
@@ -879,17 +871,17 @@ const SCREENS = {
       <h1>${s.tour ? 'Tour player swing' : pr.length ? (pr.length === 1 ? 'One thing to work on' : `${['', '', 'Two', 'Three'][pr.length]} things to work on`) : 'Nothing stands out'}</h1>
       <p class="mute" style="margin-top:6px">${when(s.date)}</p>
       ${s.tour ? tourNote(s) : `<div class="shotrow"><span>How was the shot?</span>${shotButtons(s)}</div>
-      ${startHere(s)}${storyHTML(s)}
+      ${storyHTML(s)}
       ${s.priorities[0] === S.settings.read().focus ? '' : focusRow(s)}`}
       ${pr.length ? `<ol class="prio">${pr.map(([c, r]) => `<li><button class="shotpic" data-see="${c.id}" aria-label="See ${esc(lower(checkTitle(c)))} on the video"><canvas data-fault="${c.id}"></canvas><span>${icon('play')}</span></button><div><button class="head" data-check="${c.id}"><span class="name">${checkTitle(c)}</span><span class="v t-${r.status}">${formatValue(c, r.value)}</span>${direction(c, r.value) ? `<span class="where">${direction(c, r.value)}</span>` : ''}<span class="where">Target ${formatRange(c)}</span></button>${gauge(c, r)}<button class="text" data-check="${c.id}">How to fix it</button></div><p>${verdict(c, r)}</p></li>`).join('')}</ol>`
     : '<p class="lede">Every reading we could trust is inside its range. Check each position for the details, or film the other angle.</p>'}
       ${alsoOff(s)}
+      <h2>Position by position</h2>${strip(s)}
+      <div class="stack" style="margin-top:12px"><button class="main" data-go="timeline" data-arg='${JSON.stringify({ id })}'>Open the timeline</button><button class="second" data-go="${s.source === 'live' ? 'live' : 'source'}" data-arg='${JSON.stringify({ view: s.view })}'>${s.source === 'live' ? 'Film another swing' : 'Analyze another swing'}</button></div>
       ${s.tour ? '' : `<h2>Side by side</h2><div class="setlist">
         ${mineBest ? `<button class="setrow" data-go="compare" data-arg='${JSON.stringify({ ids: [mineBest.id, s.id], names: ['Your best', 'This swing'] })}'><span>With your best swing<small>${mineBest.best ? 'The one you marked' : 'Your cleanest shot tagged good'}, ${when(mineBest.date)}</small></span></button>` : ''}
         ${pro ? `<button class="setrow" data-go="compare" data-arg='${JSON.stringify({ ids: [pro.id, s.id], names: ['Tour player', 'This swing'] })}'>With a tour player</button>` : ''}
         <button class="setrow" data-go="tour" data-arg='${JSON.stringify({ view: s.view })}'>${pro ? 'Add another tour player video' : 'Add a tour player video'}</button></div>`}
-      <h2>Position by position</h2>${strip(s)}
-      <div class="stack" style="margin-top:12px"><button class="main" data-go="timeline" data-arg='${JSON.stringify({ id })}'>Open the timeline</button><button class="second" data-go="${s.source === 'live' ? 'live' : 'source'}" data-arg='${JSON.stringify({ view: s.view })}'>${s.source === 'live' ? 'Film another swing' : 'Analyze another swing'}</button></div>
       ${s.view === 'dtl' ? `<h2>Alignment</h2>${rails(s)}<p class="mute small">Feet, hips and shoulders seen from above, against ${s.stick ? 'your alignment stick' : 'the camera’s line'}. Parallel is the goal, like train tracks.</p>
         <div class="stack" style="margin-top:10px"><button class="second" data-go="stick" data-arg='${JSON.stringify({ id: s.id })}'>${s.stick ? 'Change the alignment stick' : 'Mark your alignment stick'}</button></div>` : ''}
       <h2>Tempo</h2><p><strong style="font-size:24px">${t.ratio.toFixed(1)} to 1</strong></p>${t.level !== 'low' ? `<p class="small" style="margin-top:4px">${t.back.toFixed(2)} s back, ${t.down.toFixed(2)} s down</p>` : '<p class="small" style="margin-top:4px"><span class="rough">Rough</span> Slo-mo clips can change speed partway through, which shifts this.</p>'}<p class="mute" style="margin-top:4px">Most tour players are between 2.7 and 5.1 to 1. Being consistent matters more than the number.</p>
