@@ -489,6 +489,22 @@ export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, w
   };
 
   /**
+   * How far the hands go out in the takeaway: { inches, i }. Hands often keep pushing out after the shaft is level, so when
+   * they're out, this is the farthest they get by the time they've risen about a quarter of the way to lead-arm-level (or
+   * by the takeaway, if that's later). Otherwise it's where they are at the takeaway itself.
+   */
+  const handsOut = (limit) => {
+    const T = pos.takeaway, a = chest('address')[1] - hands('address')[1], b = chest(pos.backswing)[1] - hands(pos.backswing)[1];
+    let end = T; while (end < pos.backswing - 1 && chest(end)[1] - hands(end)[1] < a + 0.27 * (b - a)) end++;
+    let best = { inches: handsAlong('address', T), i: T };
+    for (let i = pos.address + 1; i <= end; i++) {
+      // The middle of three frames, so one jumpy frame can't set the number.
+      const v = median([i - 1, i, Math.min(i + 1, end)].map((k) => handsAlong('address', k)));
+      if (v > limit && v > best.inches) best = { inches: v, i };
+    }
+    return best;
+  };
+  /**
    * Which way the hands leave the ball, in degrees: 0 is straight back along the ground, 90 is straight up. Face-on both
    * are read from the picture. Down the line your hands go back toward the camera, which the picture can't show and which
    * makes them look higher than they are, so both come from the estimated 3D pose. `far` is how far back, in inches.
@@ -577,7 +593,7 @@ export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, w
     shoulders: () => settled(jw('LSh'), jw('TSh')) - ref,
     stick: ref,
   };
-  return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, along, handsAlong, handsLeave, levelDown, pastSpine, pastBicep, shaft, club, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
+  return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, along, handsAlong, handsOut, handsLeave, levelDown, pastSpine, pastBicep, shaft, club, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
 }
 
 // How wrong the timing of a fast position can easily be: about one frame at 60 a second.
@@ -635,7 +651,7 @@ export function measure(track, pos, opts) {
     const level = confidenceLevel(conf);
     // Some checks only speak up when something is wrong. Otherwise the reading is kept for Trends but marked quiet.
     const quiet = d.when === 'miss' && !d.marked?.(c) && (verdict.status === 'good' || level === 'low' || shaky), unseen = d.unseen?.(c);
-    results.push({ id: d.id, position: d.position, value, conf, level, ...verdict, ...(shaky ? { shaky } : {}), ...(quiet ? { quiet } : {}), ...(unseen ? { unseen } : {}) });
+    results.push({ id: d.id, position: d.position, value, conf, level, ...verdict, ...(shaky ? { shaky } : {}), ...(quiet ? { quiet } : {}), ...(unseen ? { unseen } : {}), ...(d.frame ? { i: d.frame(c) } : {}) });
   }
   return { results, tempo: tempo(track, pos, { ...timing, inch: c.inch, realFps }), statuses: statuses(results), priorities: rank(results), detect: { ...detectNotes(track, pos, c.R), size: +c.L.toFixed(3) } };
 }
@@ -652,8 +668,10 @@ export function statuses(results) {
 
 /** New checks count for less, so for the same fault the proven one is the one you see. */
 export const NEW = 0.8;
+/** Clear misses that didn't make the top three, in the same order of importance, one per fault. */
+export const others = (swing) => rank(swing.results, Infinity).filter((id) => !swing.priorities.includes(id));
 /** Top three: how far off, how much it matters, how sure we are. Earlier causes edge out later symptoms. */
-export function rank(results) {
+export function rank(results, top = 3) {
   const seen = new Set();
   return results
     .filter((r) => r.status !== 'good' && r.level !== 'low' && !r.quiet)
@@ -663,7 +681,7 @@ export function rank(results) {
     })
     .sort((a, b) => b.score - a.score)
     .filter((r) => !seen.has(r.family) && seen.add(r.family))
-    .slice(0, 3)
+    .slice(0, top)
     .map((r) => r.id);
 }
 

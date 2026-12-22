@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { simulate } from './sim.js';
+import { golferAt, TRUE_TIMES } from '../body.js';
 import * as E from '../engine.js';
 import * as T from '../trends.js';
 import { CHECKS, checkById, formatValue, formatRange } from '../checks.js';
@@ -32,6 +33,15 @@ test('it reads the same at 60 and 240 frames a second, because it’s worked out
 test('quiet checks stay out of the list, the ranking and the summary, and hands well behind the line are never a fault', () => {
   const r = swing(); assert.ok(!E.shown(r).some((q) => q.id === 'd-chesthands')); assert.ok(!r.priorities.includes('d-chesthands'));
   assert.equal(E.judge(-40, [-12, 1.5], 2.5, true).status, 'good');
+});
+
+test('the model golfer’s hands are where good players’ are: on the spine line going back, behind it coming down', () => {
+  const past = (t) => { const g = golferAt(t), m = (a, b) => [(g[a][2] + g[b][2]) / 2, (g[a][1] + g[b][1]) / 2], h = m('hipL', 'hipT'), c = m('shL', 'shT'), w = g.wrL; return (w[2] - (h[0] + ((c[0] - h[0]) * (w[1] - h[1])) / (c[1] - h[1]))) * 39.37; };
+  assert.ok(Math.abs(past(TRUE_TIMES.backswing)) < 1.5, `${past(TRUE_TIMES.backswing)}`); assert.ok(past(TRUE_TIMES.downswing) < -2 && past(TRUE_TIMES.downswing) > -7);
+  const g = golferAt(TRUE_TIMES.backswing), toe = (g.wrL[2] - g.toL[2]) * 39.37; assert.ok(toe < -1 && toe > -5, `over the balls of the feet: ${toe}`);
+});
+test('hands well out from the body at lead-arm-level going back are flagged', () => {
+  assert.equal(get(swing(), 'd-backplane').status, 'good'); assert.equal(get(swing({ change: { across: bump(0.3, 0.8, -0.7) } }), 'd-backplane').side, 'high');
 });
 
 // ───────────── takeaway ─────────────
@@ -91,6 +101,19 @@ test('the takeaway moves to where the shaft is level, unless you set it, and sta
   assert.equal(E.atShaft(r.pos, { i }, n).takeaway, i); assert.equal(E.atShaft(r.pos, { i }, n, { takeaway: true }).takeaway, r.pos.takeaway);
   assert.equal(E.atShaft(r.pos, { none: true }, n), r.pos); assert.equal(E.atShaft(r.pos, { i: r.pos.top }, n), r.pos, 'out of order: left alone');
   assert.equal(E.atShaft(r.pos, null, n), r.pos);
+});
+test('hands that keep going out after an early takeaway are still caught, and the number doesn’t depend on that frame', () => {
+  const r = swing({ change: { plane: bump(0, 0.6, 25) } }), o = { view: 'dtl', hand: 'right', heightIn: 70, width: 9 / 16, realFps: 60 };
+  const early = E.measure(r.track, { ...r.pos, takeaway: r.pos.address + 5 }, o), a = get(r, 'd-takehands'), b = get(early, 'd-takehands');
+  assert.equal(b.status, 'issue', `${b.value}`); assert.ok(Math.abs(a.value - b.value) < 1, `${a.value} ${b.value}`); assert.ok(b.i > r.pos.address + 5, 'points at the frame where they’re out');
+  const ok = swing(); assert.equal(get(ok, 'd-takehands').status, 'good'); assert.equal(get(ok, 'd-takehands').i, ok.pos.takeaway);
+});
+test('misses past the top three are listed, never dropped or repeated', () => {
+  const ids = ['d-ott', 'd-early', 'd-takehands', 'd-p2club', 'd-topposture', 'd-path', 'd-balance'];
+  const results = CHECKS.filter((c) => c.view === 'dtl').map((c) => ({ id: c.id, position: c.position, value: 0, conf: 0.6, level: 'medium', status: ids.includes(c.id) ? 'issue' : 'good', severity: ids.includes(c.id) ? 2 : 0, side: 'high' }));
+  const s = { results, priorities: E.rank(results) }, rest = E.others(s);
+  assert.equal(s.priorities.length, 3); assert.equal(rest.length, 3, 'one per fault: over the top is listed once');
+  assert.equal(new Set([...s.priorities, ...rest]).size, 6); assert.ok([...s.priorities, ...rest].includes('d-takehands'));
 });
 test('the club check: clock times, only shown when it’s clearly off, and not seen isn’t a reading', () => {
   assert.deepEqual([0, 15, 30, 44, -30, -76, -90].map(clock), ['3:00', '3:30', '4:00', '4:30', '2:00', '12:30', '12:00']);

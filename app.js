@@ -11,7 +11,7 @@ import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
 import { spokenCall, SetupWatcher, CUES, TOPICS, drillResult, drillStep, framing, phoneTilt, FramingHelp } from './coach.js';
 
-const VERSION = '1.29';
+const VERSION = '1.30';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -133,6 +133,11 @@ function storyHTML(s) {
       ${p.bad.map((t) => `<p style="margin-top:4px"><span class="t-work">Off:</span> ${t}</p>`).join('')}`).join('')}
     </details>
     ${st.unsure ? `<p class="mute small" style="margin-top:12px">${st.unsure} ${st.unsure === 1 ? 'check was' : 'checks were'} too uncertain to judge and ${st.unsure === 1 ? 'is' : 'are'} left out.</p>` : ''}</details>`;
+}
+/** Misses past the top three, one line each, so none of them disappears when a bigger one turns up. */
+function alsoOff(s) {
+  const ids = E.others(s); if (!ids.length) return '';
+  return `<h2>Also off</h2><ul class="rows">${ids.map((id) => { const c = checkFor(id, s.club), r = s.results.find((m) => m.id === id); return `<li><button class="check" data-check="${id}">${mark(r.status)}<h3>${checkTitle(c)}</h3><span class="v t-${r.status}">${formatValue(c, r.value)}</span><span class="d">Target ${formatRange(c)}</span></button></li>`; }).join('')}</ul>`;
 }
 /** The one thing to fix first, at the top of a swing's results. */
 function startHere(s) {
@@ -878,6 +883,7 @@ const SCREENS = {
       ${s.priorities[0] === S.settings.read().focus ? '' : focusRow(s)}`}
       ${pr.length ? `<ol class="prio">${pr.map(([c, r]) => `<li><button class="shotpic" data-see="${c.id}" aria-label="See ${esc(lower(checkTitle(c)))} on the video"><canvas data-fault="${c.id}"></canvas><span>${icon('play')}</span></button><div><button class="head" data-check="${c.id}"><span class="name">${checkTitle(c)}</span><span class="v t-${r.status}">${formatValue(c, r.value)}</span>${direction(c, r.value) ? `<span class="where">${direction(c, r.value)}</span>` : ''}<span class="where">Target ${formatRange(c)}</span></button>${gauge(c, r)}<button class="text" data-check="${c.id}">How to fix it</button></div><p>${verdict(c, r)}</p></li>`).join('')}</ol>`
     : '<p class="lede">Every reading we could trust is inside its range. Check each position for the details, or film the other angle.</p>'}
+      ${alsoOff(s)}
       ${s.tour ? '' : `<h2>Side by side</h2><div class="setlist">
         ${mineBest ? `<button class="setrow" data-go="compare" data-arg='${JSON.stringify({ ids: [mineBest.id, s.id], names: ['Your best', 'This swing'] })}'><span>With your best swing<small>${mineBest.best ? 'The one you marked' : 'Your cleanest shot tagged good'}, ${when(mineBest.date)}</small></span></button>` : ''}
         ${pro ? `<button class="setrow" data-go="compare" data-arg='${JSON.stringify({ ids: [pro.id, s.id], names: ['Tour player', 'This swing'] })}'>With a tour player</button>` : ''}
@@ -1003,7 +1009,7 @@ const SCREENS = {
       // Path checks (and Hands drop) stay drawn on every frame, not just their own position.
       const PATHS = ['hand-path', 'plane'], stOf = (r) => (r.level === 'low' ? 'unsure' : r.status);
       const shown = s.results.filter((r) => isPicked(r.id)).map((r) => ({ r, c: checkById[r.id] }))
-        .filter(({ c }) => c && (c.draw === 'club-line' ? s.shaft?.to && Math.abs(i - s.shaft.i) <= 1 : i === s.pos[c.position] || (mode === 'focus' && c.id === S.settings.read().focus) || (c.position === pos && i >= s.pos[pos] && i < sectionEnd(pos)) || kept.has(c.id) || PATHS.includes(c.draw) || (c.draw === 'pocket' && i > s.pos.top))); // kept checks draw on every frame
+        .filter(({ c, r }) => c && (c.draw === 'club-line' ? s.shaft?.to && Math.abs(i - s.shaft.i) <= 1 : i === s.pos[c.position] || i === r.i || (mode === 'focus' && c.id === S.settings.read().focus) || (c.position === pos && i >= s.pos[pos] && i < sectionEnd(pos)) || kept.has(c.id) || PATHS.includes(c.draw) || (c.draw === 'pocket' && i > s.pos.top))); // kept checks draw on every frame
       const pathPick = shown.find(({ c }) => PATHS.includes(c.draw)), path = !!pathPick, on = (id) => shown.some(({ c }) => c.id === id);
       const layers = on2(), guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club }) : null;
       // The textbook club is held by the model's hands, not yours: it shows the whole ideal position.
@@ -1032,7 +1038,7 @@ const SCREENS = {
       const pathOn = path || (layers.lines && s.view !== 'face');
       if (pathOn && back) keys.push(`<b style="color:#5fe3d2">Teal dashed curve</b>: your hands’ path going back.${down ? ` <b${path ? ` class="t-${stOf(pathPick.r)}"` : ' style="color:#5fe3d2"'}>Solid line</b>: your hands coming down. Down outside the dashed path is over the top; under it is from the inside.` : ''}`);
       if (on('d-pocket') && i > s.pos.top) keys.push('<b style="color:#c49bff">Purple fan</b> (drop zone): the directions your hands travel from the top in a good “drop your hands to your trail pocket” move. It feels like straight down to your pocket, but your body’s turn carries your hands a little toward the ball, so the zone leans that way. The line and ring in the check’s color show where your hands actually went.');
-      if (on('d-takehands')) keys.push('<b>Hands line</b>: from where your hands started to where they are now, going in or out.');
+      if (on('d-takehands')) keys.push('<b>Hands line</b>: from where your hands started to where they are on this frame. The number is the farthest out they get; tap the check to go to that frame.');
       if (on('d-chesthands')) keys.push('<b>White line</b>: up the middle of your chest, which from behind is your spine line. With your hands chest high coming down, they should still be behind it.');
       if (on('d-p2club')) keys.push(`<b>Club line</b>: ${s.shaft.by === 'you' ? 'from your hands to where you marked the clubhead' : 'where SwingLab sees your shaft. If it isn’t on your club, mark the clubhead below'}.`);
       if (on('d-takelift') || on('f-takelift')) keys.push('<b style="color:#c49bff">Purple dashed line</b>: the height your hands started from. They should go back with your turn before they climb.');
@@ -1097,7 +1103,7 @@ const SCREENS = {
       }));
       if (p === 'takeaway' && s.view === 'dtl') clubBox();
     }
-    const spotOf = (c) => (c.draw === 'club-line' && s.shaft?.to ? s.shaft.i : s.pos[c.position]);
+    const spotOf = (c) => (c.draw === 'club-line' && s.shaft?.to ? s.shaft.i : s.results.find((q) => q.id === c.id)?.i ?? s.pos[c.position]);
     // At the takeaway: what was seen of the club, and a way to mark the clubhead yourself.
     let marking = false;
     function clubBox() {
@@ -1816,7 +1822,7 @@ async function drawFaults(s, live) {
   const spots = $$('canvas[data-fault]').map((cv) => {
     const c = checkFor(cv.dataset.fault, s.club), r = s.results.find((m) => m.id === c.id);
     const at = c.position === 'transition' && c.draw === 'hand-path' ? 'downswing' : c.position; // the path is only there once the hands have come down
-    return { cv, c, r, at, index: s.pos[at] };
+    return { cv, c, r, at, index: r.i ?? s.pos[at] };
   });
   const paint = ({ cv, c, r, index }, img) => {
     const W = cv.clientWidth, H = cv.clientHeight, d = Math.min(3, devicePixelRatio || 1); if (!W) return;

@@ -9,6 +9,7 @@
 //         'guide': a common coaching guideline, because no published range was found
 // when    'miss': only shown on a swing that clearly misses it
 // highOnly  too little is never a fault, only too much
+// frame   which frame the number comes from, when it isn't the position itself
 // unseen  looked for and not found: counts as not a miss, but there's no number to show
 // trial   new, and not yet checked against real swings: shown, but never spoken
 //
@@ -328,8 +329,8 @@ export const CHECKS = [
   },
   {
     id: 'd-takehands', view: 'dtl', position: 'takeaway', label: 'Takeaway path', unit: 'in', range: [-4, 4], margin: 2.5, cap: 0.7, weight: 0.7, family: 'takeaway-path', source: 'guide', joints: [HANDS],
-    value: (c) => c.handsAlong('address', 'takeaway'),
-    about: 'How far your hands move in toward your body or out toward the ball as you start back. Negative is in. The goal is close to straight back. This follows your hands, not the clubhead: the club can be inside or outside while your hands go out. Club at P2 looks for that.',
+    value: (c) => c.handsOut(4).inches, frame: (c) => c.handsOut(4).i,
+    about: 'How far your hands move in toward your body or out toward the ball as you start back. Negative is in. The goal is close to straight back. If they push out, this is the farthest they get early in the backswing, which can be just after the shaft is level. This follows your hands, not the clubhead: the club can be inside or outside while your hands go out. Club at P2 looks for that.',
     good: 'Your hands start back nearly straight, neither pulled in nor pushed out.',
     low: 'Your hands are pulling in behind you early. The club gets stuck behind you and often loops over the top on the way down.',
     high: 'Your hands are pushing forward, out toward the ball, instead of going straight back. That takes your arms away from your turn and sets up a steep, over-the-top downswing.',
@@ -375,9 +376,9 @@ export const CHECKS = [
     lowDrills: d('clubShouldersDown', 'chair'), highDrills: d('wallHead', 'clubShoulders'), draw: 'spine',
   },
   {
-    id: 'd-backplane', view: 'dtl', position: 'backswing', label: 'On plane', unit: 'in', signed: true, range: [-3, 13], margin: 5, cap: 0.56, weight: 0.55, family: 'arm-plane', source: 'guide', joints: [HANDS, 'TSh'],
+    id: 'd-backplane', view: 'dtl', position: 'backswing', label: 'On plane', unit: 'in', signed: true, range: [-4, 8], margin: 5, cap: 0.56, weight: 0.55, family: 'arm-plane', source: 'guide', joints: [HANDS, 'TSh'],
     value: (c) => c.fromPlane(c.hands('backswing')),
-    about: 'Where your hands are, with your lead arm level, compared with a line from your hands at setup up through your trail shoulder. Positive is above the line (steeper), negative is below it (flatter). This follows your hands, not the club, and the target is a guideline.',
+    about: 'Where your hands are, with your lead arm level, compared with a line from your hands at setup up through your trail shoulder. Positive is above the line, out toward the ball (steeper), negative is below it (flatter). A good spot is hands over the balls of your feet, covering your chest. This follows your hands, not the club, and the target is a guideline.',
     good: 'Your hands are in the usual zone for this point in the backswing.',
     low: 'Your hands are below the line: a flat, around-the-body backswing. It tends to lead to blocks, hooks or a club that gets stuck.',
     high: 'Your hands are well above the line: a steep, lifted backswing. It tends to come down steep too.',
@@ -415,7 +416,7 @@ export const CHECKS = [
     lowDrills: d('mirror'), highDrills: d('chair'), draw: 'plumb-hip',
   },
   {
-    id: 'd-path', view: 'dtl', position: 'transition', label: 'Hands down vs. back', unit: 'in', range: [-9, 1.2], margin: 2, cap: 0.62, weight: 0.95, family: 'over-the-top', source: 'guide', joints: [HANDS],
+    id: 'd-path', view: 'dtl', position: 'transition', label: 'Hands down vs. back', unit: 'in', range: [-11, 1.2], margin: 2, cap: 0.62, weight: 0.95, family: 'over-the-top', source: 'guide', joints: [HANDS],
     value: (c) => {
       // Compare the two paths at the same height, with the lead arm about level.
       const y = c.hands('downswing')[1];
@@ -444,7 +445,7 @@ export const CHECKS = [
   },
 
   {
-    id: 'd-ott', view: 'dtl', position: 'downswing', label: 'Over the top', unit: 'in', signed: true, range: [-8, 1.5], margin: 2.5, cap: 0.6, weight: 1, family: 'over-the-top', source: 'guide', joints: [HANDS, 'TSh'],
+    id: 'd-ott', view: 'dtl', position: 'downswing', label: 'Over the top', unit: 'in', signed: true, range: [-10, 1.5], margin: 2.5, cap: 0.6, weight: 1, family: 'over-the-top', source: 'guide', joints: [HANDS, 'TSh'],
     value: (c) => c.fromPlane(c.hands('downswing')) - c.fromPlane(c.hands('backswing')),
     about: 'With your lead arm level on the way down, how far your hands are above or below where they were at the same point going back. Positive means above: over the top. Negative means below: coming from the inside. This follows your hands, not the club.',
     good: 'Your hands are coming down on or under the path they went back on. That’s swinging from the inside.',
