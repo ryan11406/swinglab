@@ -21,10 +21,11 @@ export const KNOTS = {
   plane:  [14,  18,   28,   36,   36,   32,   22,   22,   40],
   // How far the arms work across the chest, away from the ball. Without it the hands come down well past the spine line,
   // which is over the top. Set so that with the lead arm level coming down, the hands are a few inches behind that line,
-  // and 8 or 9 in inside the toes, as measured from two tour players filmed down the line; with it level going back, they're on that line and over the balls
+  // and the way down is close to a straight line with a slight bend inward, both as seen in
+  // tour players filmed down the line; with it level going back, they're on that line and over the balls
   // of the feet, where coaches look for them; the takeaway goes nearly straight back; and at impact they're level
   // with or slightly outside where they started, never inside it.
-  across: [0, 0.1, 0.38, 0.16, 0.36, 0.45, 0,       0,    0],
+  across: [0, 0.1, 0.38, 0.16, 0.28, 0.36, 0,       0,    0],
   club:   [2,   80,  165,  262,  254,  190,    0,  -85, -235],
   heel:   [0,    0,    0,    0,    0,  0.01, 0.04, 0.09, 0.2],
 };

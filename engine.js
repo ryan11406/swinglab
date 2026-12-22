@@ -842,6 +842,42 @@ export function slotAngles(ball, handsAt, shoulder, sign) {
 }
 /** About where the hands hold the club: the clearer wrist, carried on a little along its forearm. */
 export const gripOf = (p, R) => bestOf(...['L', 'T'].map((k) => { const w = p[R[k + 'Wr']], e = p[R[k + 'El']]; return [w[0] + (w[0] - e[0]) * 0.3, w[1] + (w[1] - e[1]) * 0.3, Math.min(w[2], e[2] + 0.2)]; }));
+const paths = new WeakMap();
+/**
+ * The hands' path for drawing: one point for every frame, following the grip. Tracking gets shaky when the hands blur coming
+ * down, for three reasons, and each is undone here. The two wrists trade places as the clearer one, so the change-over is
+ * spread out. Some videos, screen recordings above all, repeat frames, so repeats are filled in from their neighbours. And
+ * single bad frames pull the line about, so a smooth curve is fitted that ignores the odd one out. Measurements don't use this.
+ */
+export function handPath(track, pos, hand = 'right') {
+  const had = paths.get(track), key = `${hand} ${pos.address} ${pos.top} ${pos.impact}`; if (had?.key === key) return had.path;
+  const R = roles(hand), n = track.length, L = legLength(track) || 0.4, down = Math.max(1e-3, track[pos.impact].t - track[pos.top].t);
+  const each = ['L', 'T'].map((k) => track.map(({ p }) => { const w = p[R[k + 'Wr']], e = p[R[k + 'El']]; return [w[0] + (w[0] - e[0]) * 0.3, w[1] + (w[1] - e[1]) * 0.3, Math.max(0.02, Math.min(w[2], e[2] + 0.2) - 0.15) ** 2]; }));
+  const around = (i, r, f) => { let s = 0, c = 0; for (let k = Math.max(0, i - r); k <= Math.min(n - 1, i + r); k++) { const g = 1 + r - Math.abs(k - i); s += g * f(k); c += g; } return s / c; };
+  // The middle of the grip: a steady mix of the two wrists, each moved over by the usual gap between them.
+  const share = track.map((_, i) => around(i, 4, (k) => each[0][k][2] / (each[0][k][2] + each[1][k][2]))), gap = [0, 1].map((c) => track.map((_, i) => around(i, 4, (k) => each[0][k][c] - each[1][k][c])));
+  const raw = track.map((_, i) => [0, 1].map((c) => { const m = share[i], now = each[0][i][2] / (each[0][i][2] + each[1][i][2]); return now * (each[0][i][c] - (1 - m) * gap[c][i]) + (1 - now) * (each[1][i][c] + m * gap[c][i]); }));
+  // Repeats: the hands hardly move for a frame in the middle of moving fast.
+  const step = raw.map((q, i) => (i ? dist(q, raw[i - 1]) : 0)), keep = [];
+  for (let i = 0; i < n; i++) if (!(i > pos.address && i < n - 1 && Math.max(step[i - 1] || 0, step[i + 1]) > 0.035 * L && step[i] < 0.2 * Math.max(step[i - 1] || 0, step[i + 1]))) keep.push(i);
+  const t = keep.map((i) => track[i].t), fit = [0, 1].map((c) => keep.map((i) => raw[i][c])), out = [0, 1].map((c) => [...fit[c]]);
+  const reach = keep.map((_, i) => { const w = 0.17 * down; let r = 2; while (r < 12 && (t[Math.min(t.length - 1, i + r + 1)] - t[Math.max(0, i - r - 1)]) / 2 <= w) r++; return r; });
+  let trust = keep.map(() => 1);
+  for (let round = 0; round < 3; round++) {
+    // smoothTrack takes one width, so do each width that's needed and pick per frame.
+    for (const r of new Set(reach)) for (const c of [0, 1]) { const s = smoothTrack(t, fit[c], trust, r); reach.forEach((q, i) => { if (q === r) out[c][i] = s[i]; }); }
+    const off = keep.map((_, i) => Math.hypot(fit[0][i] - out[0][i], fit[1][i] - out[1][i])), usual = Math.max(0.012 * L, median(off) * 3);
+    trust = off.map((d) => (d < usual * 2.5 ? (1 - (d / (usual * 2.5)) ** 2) ** 2 : 0) + 0.02);
+  }
+  let k = 0; const path = track.map((f, i) => { while (k < keep.length - 2 && keep[k + 1] <= i) k++; const a = k, b = Math.min(k + 1, keep.length - 1), u = b === a ? 0 : clamp((f.t - t[a]) / (t[b] - t[a]), 0, 1); return [0, 1].map((c) => out[c][a] + (out[c][b] - out[c][a]) * u); });
+  paths.set(track, { key, path }); return path;
+}
+/** The same points with a smooth curve through them, for drawing. */
+export function curve(pts, per = 4) {
+  if (pts.length < 3) return pts;
+  const out = []; for (let i = 0; i < pts.length - 1; i++) { const a = pts[Math.max(0, i - 1)], b = pts[i], c = pts[i + 1], d = pts[Math.min(pts.length - 1, i + 2)]; for (let k = 0; k < per; k++) { const u = k / per, u2 = u * u, u3 = u2 * u; out.push([0, 1].map((j) => 0.5 * (2 * b[j] + (c[j] - a[j]) * u + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * u2 + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * u3))); } }
+  out.push(pts[pts.length - 1]); return out;
+}
 export const GUIDE_CLUB_IN = 37, GUIDE_DRIVER_IN = 45;
 export function clubGuide({ track, pos, view, hand = 'right', heightIn = 70, index, club = 'iron', ball: seen = null }) {
   const driver = club === 'driver', LEN = driver ? GUIDE_DRIVER_IN : GUIDE_CLUB_IN;

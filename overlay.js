@@ -1,5 +1,5 @@
 // Draws the skeleton, angles and reference lines over a video frame.
-import { roles, mid, jointAngle, bestOf, gripOf } from './engine.js';
+import { roles, mid, jointAngle, bestOf, gripOf, handPath, curve } from './engine.js';
 
 // Green, amber, red and grey mean a check's result, and only ever mark the check you've selected.
 // Every reference line has a color of its own, none of them a result color.
@@ -17,6 +17,8 @@ export function drawOverlay(ctx, o) {
   const head = (f = frame) => mid(P('LEar', f), P('TEar', f)), hands = (f = frame) => bestOf(P('LWr', f), P('TWr', f));
   // The wrists are what's tracked and measured. For showing a path beside the model's, carry on along the forearm to the grip.
   const grip = (f = frame) => gripOf(f.p, R);
+  // The hands' path between two frames, steadied: tracking is shaky where the hands blur.
+  const way = (a, b) => curve(handPath(o.track, o.pos, hand).slice(a, b + 1)), onPath = () => (o.track && o.pos ? handPath(o.track, o.pos, hand)[o.index] : null) || grip();
   ctx.lineCap = ctx.lineJoin = 'round';
   const line = (pts, color, w = 1, dash = [], alpha = 1) => {
     ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = w * u * 1.4; ctx.setLineDash(dash.map((d) => d * u));
@@ -87,7 +89,7 @@ export function drawOverlay(ctx, o) {
       for (const k of [1, -1]) line(side(k), COLOR.path, 1.3, [], 0.85);
     }
     // The real path over the bands, even when Lines is off: the bands are there to judge it by.
-    if (view !== 'face' && !o.lines && !o.pathShown && o.track && o.index > o.pos.top) strong(o.track.slice(o.pos.top, Math.min(o.index, o.pos.impact) + 1).map((f) => grip(f)), COLOR.path, 2.4);
+    if (view !== 'face' && !o.lines && !o.pathShown && o.track && o.index > o.pos.top) strong(way(o.pos.top, Math.min(o.index, o.pos.impact)), COLOR.path, 2.4);
     const q = o.model.now;
     for (const [w, col, dash] of [[3.4, '#06110fb3', []], [1.8, COLOR.club, [2.5, 2]]]) { ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = w * u; ctx.setLineDash(dash.map((k) => k * u)); ctx.beginPath(); ctx.arc(q[0], q[1], 6.5 * u, 0, 7); ctx.stroke(); ctx.restore(); }
   }
@@ -104,7 +106,6 @@ export function drawOverlay(ctx, o) {
     // Down the line: your hands' path, always. Teal dashed going back, teal solid coming down.
     // A selected path check redraws it below in its result color.
     if (view !== 'face' && o.track && o.pos && !o.pathShown && !(o.focus && ['plane', 'hand-path'].includes(o.focus.draw))) {
-      const way = (a, b) => o.track.slice(a, b + 1).map((f) => grip(f));
       line(way(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.path, 1.6, [4, 4], 0.9);
       if (o.index > o.pos.top) strong(way(o.pos.top, Math.min(o.index, o.pos.impact)), COLOR.path, 2.4);
     }
@@ -161,10 +162,10 @@ export function drawOverlay(ctx, o) {
     // The plane line: hands at setup up through the trail shoulder, carried on past it.
     const A = hands(o.track[o.pos.address]), B = P('TSh', o.track[o.pos.address]);
     line(extend(A, B, 0.6, 1.6), COLOR.sky, 1.4, [5, 4], 0.9);
-    const path = (a, b) => o.track.slice(a, b + 1).map((f) => hands(f));
+    const path = way;
     line(path(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.path, 1.6, [4, 4], 0.9);
     if (o.index > o.pos.top) strong(path(o.pos.top, Math.min(o.index, o.pos.impact)), c, 2.6);
-    ring(hands(), c);
+    ring(onPath(), c);
   }
   if (d === 'slot' && o.slot) {
     // The slot's two edges, and where the hands are against it.
@@ -207,9 +208,9 @@ export function drawOverlay(ctx, o) {
     strong([a, b], c, 2.6); ring(b, c);
   }
   if (d === 'hand-path' && o.track) {
-    const path = (a, b) => o.track.slice(a, b + 1).map((f) => grip(f));
+    const path = way;
     line(path(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.path, 1.6, [4, 4], 0.9);
     if (o.index > o.pos.top) strong(path(o.pos.top, Math.min(o.index, o.pos.impact)), c, 2.6);
-    ring(grip(), c);
+    ring(onPath(), c);
   }
 }

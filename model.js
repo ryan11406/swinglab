@@ -50,7 +50,7 @@ export function modelFor(s, track) {
   const wrist = (t, mine = false) => { const q = put(golferAt(t).wrL), f = share(t), o = mine ? start(t) : 0; return [q[0] + f * fix[0] + o * gap[0], q[1] + f * fix[1] + o * gap[1]]; };
   // The grip's few inches past the wrist don't stretch with the swing's height.
   const at = (t, mine = false) => { const w = on(golferAt(t).wrL), g = on(gripAt(t)), q = wrist(t, mine); return [q[0] + k * (g[0] - w[0]), q[1] + k * (g[1] - w[1])]; };
-  if (T) { const own = E.gripOf(T, R), ends = at(TRUE_TIMES.top); gap = [own[0] - ends[0], own[1] - ends[1]].map((v) => E.clamp(v, -0.4 * L, 0.4 * L)); }
+  if (T) { const own = E.handPath(track, s.pos, s.hand)[s.pos.top], ends = at(TRUE_TIMES.top); gap = [own[0] - ends[0], own[1] - ends[1]].map((v) => E.clamp(v, -0.4 * L, 0.4 * L)); }
   const span = (a, b, mine) => Array.from({ length: 25 }, (_, n) => at(a + ((b - a) * n) / 24, mine));
   // The frame for each level position can be a little before or after level. Show the model with its lead arm as far past
   // level as yours is there, so its hands aren't left hanging at level while yours have moved on.

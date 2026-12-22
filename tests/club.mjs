@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { simulate } from './sim.js';
-import { golferAt, TRUE_TIMES } from '../body.js';
+import { golferAt, TRUE_TIMES, project } from '../body.js';
 import { modelFor, levelMoment, guideFor } from '../model.js';
 import * as E from '../engine.js';
 import * as T from '../trends.js';
@@ -38,7 +38,7 @@ test('quiet checks stay out of the list, the ranking and the summary, and hands 
 
 test('the model golfer’s hands are where good players’ are: on the spine line going back, behind it coming down', () => {
   const past = (t) => { const g = golferAt(t), m = (a, b) => [(g[a][2] + g[b][2]) / 2, (g[a][1] + g[b][1]) / 2], h = m('hipL', 'hipT'), c = m('shL', 'shT'), w = g.wrL; return (w[2] - (h[0] + ((c[0] - h[0]) * (w[1] - h[1])) / (c[1] - h[1]))) * 39.37; };
-  assert.ok(Math.abs(past(TRUE_TIMES.backswing)) < 1.5, `${past(TRUE_TIMES.backswing)}`); assert.ok(past(TRUE_TIMES.downswing) < -2 && past(TRUE_TIMES.downswing) > -7);
+  assert.ok(Math.abs(past(TRUE_TIMES.backswing)) < 1.5, `${past(TRUE_TIMES.backswing)}`); assert.ok(past(TRUE_TIMES.downswing) < -0.5 && past(TRUE_TIMES.downswing) > -7);
   const g = golferAt(TRUE_TIMES.backswing), toe = (g.wrL[2] - g.toL[2]) * 39.37; assert.ok(toe < -1 && toe > -5, `over the balls of the feet: ${toe}`);
 });
 test('hands well out from the body at lead-arm-level going back are flagged', () => {
@@ -284,4 +284,21 @@ test('hands in the slot is judged from your own ball and setup, whatever your ba
 test('your own way down starts at your top and joins the model’s by the time the lead arm is level', () => {
   const { frames, width } = simulate({ view: 'dtl', fps: 60, change: { across: bump(0.6, 1.0, -0.4) } }), r = E.analyze(frames, { view: 'dtl', hand: 'right', heightIn: 70, width, srcFps: 60, luma: 120 }), R = E.roles('right'), inch = (0.491 * 70) / E.legLength(r.track), m = modelFor({ ...r, view: 'dtl', hand: 'right', heightIn: 70 }, r.track), q = r.track[r.pos.top].p[R.LWr];
   const off = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) * inch; assert.ok(off(m.own[0], q) < 5, `${off(m.own[0], q)}`); assert.ok(off(m.down[0], m.own[0]) > 1); for (const k of [16, 20, 24]) assert.ok(off(m.own[k], m.down[k]) < 0.6);
+});
+
+test('the drawn hand path stays smooth and true when tracking is shaky or frames repeat', () => {
+  const R = E.roles('right'), turning = (P) => P.slice(2).reduce((s, q, i) => { const a = Math.atan2(P[i + 1][1] - P[i][1], P[i + 1][0] - P[i][0]), b = Math.atan2(q[1] - P[i + 1][1], q[0] - P[i + 1][0]); return s + Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a))); }, 0);
+  for (const [fps, repeat] of [[60, 1], [30, 2], [240, 1]]) {
+    const { frames, width } = simulate({ view: 'dtl', fps }), clean = E.analyze(frames, { view: 'dtl', hand: 'right', heightIn: 70, width, srcFps: fps, luma: 120 }), inch = (0.491 * 70) / E.legLength(frames), out = [];
+    frames.forEach((f) => { const p = f.p.map((q) => [...q]), T = f.t - 1.2; if (T > 0.88 && T < 1.13) for (const j of ['LWr', 'TWr']) { p[R[j]][0] += ((rnd() - 0.5) * 5) / inch; p[R[j]][1] += ((rnd() - 0.5) * 5) / inch; p[R[j]][2] = 0.25 + 0.6 * rnd(); } for (let k = 0; k < repeat; k++) out.push({ ...f, p, t: f.t + k / fps / repeat }); });
+    const r = E.analyze(out, { view: 'dtl', hand: 'right', heightIn: 70, width, srcFps: fps * repeat, luma: 120 }), from = r.pos.top, to = r.pos.impact, raw = r.track.slice(from, to + 1).map((f) => E.gripOf(f.p, R)), path = E.handPath(r.track, r.pos), mine = path.slice(from, to + 1), real = clean.track.map((f) => E.gripOf(f.p, R));
+    assert.equal(path.length, r.track.length); assert.ok(path.flat().every(Number.isFinite)); assert.ok(turning(mine) < turning(raw), `${fps}: ${turning(mine)} ${turning(raw)}`);
+    const off = (P) => P.reduce((s, q) => s + Math.min(...real.slice(1).map((v, i) => { const u = real[i], d = (v[0] - u[0]) ** 2 + (v[1] - u[1]) ** 2 || 1e-9, k = E.clamp(((q[0] - u[0]) * (v[0] - u[0]) + (q[1] - u[1]) * (v[1] - u[1])) / d, 0, 1); return Math.hypot(q[0] - u[0] - k * (v[0] - u[0]), q[1] - u[1] - k * (v[1] - u[1])); })), 0) / P.length * inch;
+    assert.ok(off(mine) < 1.5 && off(mine) < off(raw) + 0.1, `${fps}: ${off(mine)} against ${off(raw)}`);
+  }
+});
+
+test('the way down is nearly straight, bending in a little, never out', () => {
+  const g = (t) => { const p = project(golferAt(t).wrL, 'dtl', 'right'); return [p[0] * 39.37, p[1] * 39.37]; }, a = g(TRUE_TIMES.top), b = g(TRUE_TIMES.impact);
+  for (let t = 0.87; t < 1.09; t += 0.01) { const q = g(t), n = Math.hypot(b[0] - a[0], b[1] - a[1]), inside = -((q[0] - a[0]) * (b[1] - a[1]) - (q[1] - a[1]) * (b[0] - a[0])) / n; assert.ok(inside > -1 && inside < 3, `${t.toFixed(2)}: ${inside.toFixed(1)} in`); }
 });
