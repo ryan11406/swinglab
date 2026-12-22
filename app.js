@@ -12,7 +12,7 @@ import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
 import { spokenCall, SetupWatcher, TOPICS, drillResult, drillStep, framing, phoneTilt, FramingHelp } from './coach.js';
 
-const VERSION = '1.40';
+const VERSION = '1.41';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -956,7 +956,7 @@ const SCREENS = {
       if (kept.has(id)) return true;
       if (manual.has(id)) return manual.get(id);
       const r = s.results.find((m) => m.id === id);
-      if (!r || r.quiet || mode === 'clean') return false;
+      if (!r || (r.quiet && !(r.under && r.id === S.settings.read().focus)) || mode === 'clean') return false;
       if (mode === 'focus') return id === S.settings.read().focus;
       if (r.id === 'd-takelift' && s.results.some((q) => q.id === 'd-takehands' && q.status !== 'good')) return false; // both follow the hands: one line is enough
       return r.position === pos && ((r.status !== 'good' && r.level !== 'low') || S.settings.read().focus === id);
@@ -1061,7 +1061,7 @@ const SCREENS = {
       pos = p;
       $$('.strip button').forEach((b) => current(b, b.dataset.pos === p));
       const b = $(`.strip [data-pos="${p}"]`), st = $('.strip'); st.scrollTo({ left: b.offsetLeft - st.clientWidth / 2 + b.clientWidth / 2, behavior: 'smooth' });
-      const rs = E.shown(s).filter((r) => r.position === p);
+      const rs = E.shown(s, S.settings.read().focus).filter((r) => r.position === p);
 
       // On the timeline, tapping a check shows it on the video; "Details" opens its explanation and drills.
       $('#checks').innerHTML = rs.length ? `<p class="mute small" style="margin-top:14px">${{ misses: 'Misses are shown on the video.', focus: S.settings.read().focus ? 'Only your focus is shown on the video.' : 'You haven’t picked a focus yet. Open a check’s Details to choose one.', clean: 'Nothing is drawn on the video.' }[mode]} Tap any check to show or hide it here; tap Keep to leave it on as you move through the swing.</p><ul class="rows">${rs.map((r) => { const c = checkFor(r.id, s.club), low = r.level === 'low'; return `<li class="${isPicked(r.id) ? 'picked' : ''}"><button class="check" data-pick="${r.id}">${mark(low ? 'unsure' : r.status)}<h3>${c.label}</h3><span class="v t-${low ? 'unsure' : r.status}">${formatValue(c, r.value)}</span><span class="d">${low ? 'Too uncertain to judge.' : r.status === 'good' ? c.good : verdict(c, r)}</span><span class="d">${rough(r)}Target ${formatRange(c)}</span></button><span class="more"><button class="text" data-check="${r.id}">Details</button><button class="text keep" data-keep="${r.id}" aria-pressed="${kept.has(r.id)}">${kept.has(r.id) ? 'Kept for the whole video ✓' : 'Keep for the whole video'}</button></span></li>`; }).join('')}</ul>` : '<p class="mute">The joints needed here weren’t clear enough to measure.</p>';
@@ -1269,7 +1269,7 @@ const SCREENS = {
     let shown = -1;
     const table = () => {
       const p = Math.round(g); if (p === shown) return; shown = p; keys();
-      const name = E.POSITIONS[p], rows = CHECKS.filter((c) => c.view === A.s.view && c.position === name).map((c) => [c, ...[A, B].map((q) => q.s.results.find((r) => r.id === c.id))]).filter(([c, a, b]) => c.when !== 'miss' || (a && !a.quiet) || (b && !b.quiet));
+      const name = E.POSITIONS[p], rows = CHECKS.filter((c) => c.view === A.s.view && c.position === name).map((c) => [c, ...[A, B].map((q) => q.s.results.find((r) => r.id === c.id))]).filter(([c, a, b]) => ![a, b].some((r) => r?.under) && (c.when !== 'miss' || (a && !a.quiet) || (b && !b.quiet)));
       const cell = (c, r) => (r ? `<td class="t-${r.level === 'low' ? 'unsure' : r.status}">${formatValue(c, r.value)}</td>` : '<td class="mute">No reading</td>');
       $('#table').innerHTML = `<table><thead><tr><th>${E.POSITION_NAMES[name]}</th><th>${names?.[0] || 'Earlier'}</th><th>${names?.[1] || 'Later'}</th></tr></thead><tbody>${rows.map(([c, a, b]) => `<tr><td>${c.label}<small>Target ${formatRange(c)}</small></td>${cell(c, a)}${cell(c, b)}</tr>`).join('')}</tbody></table>`;
       const b = $(`.strip [data-k="${p}"]`), st = $('.strip'); st.scrollTo({ left: b.offsetLeft - st.clientWidth / 2 + b.clientWidth / 2, behavior: 'smooth' });
@@ -1509,7 +1509,7 @@ const SCREENS = {
       return;
     }
     const ch = T.changes(all, view, { club }), better = ch.filter((c) => c.verdict === 'better'), worse = ch.filter((c) => c.verdict === 'worse');
-    const options = CHECKS.filter((c) => c.view === view && T.readings(inSpan, c.id).length >= 2).map((c) => checkFor(c.id, club));
+    const options = CHECKS.filter((c) => c.view === view && T.readings(inSpan, c.id, false, c.id === S.settings.read().focus).length >= 2).map((c) => checkFor(c.id, club));
     const latestTop = mine[0].priorities[0];
     metric = metric && options.some((c) => c.id === metric) ? metric : (worse[0]?.id || (options.some((c) => c.id === latestTop) ? latestTop : options[0]?.id));
     const changeRow = (c) => {
@@ -1519,7 +1519,7 @@ const SCREENS = {
     const cons = T.consistency(inSpan, view, 4, club).filter((c) => Number.isFinite(c.score));
     const statOf = (c, v) => { const off = T.offTarget(c, v); return off === 0 ? 'good' : off <= c.margin ? 'work' : 'issue'; };
     // Latest reading of each check, misses first, in swing order within each list.
-    const latest = options.map((c) => { const dd = T.byDay(T.readings(inSpan, c.id)), last = dd[dd.length - 1]; return { c, dd, last, st: statOf(c, last.median) }; });
+    const latest = options.map((c) => { const dd = T.byDay(T.readings(inSpan, c.id, false, true)), last = dd[dd.length - 1]; return { c, dd, last, st: statOf(c, last.median) }; });
     const trow = ({ c, dd, last, st }) => `<li><button class="trow" data-metric="${c.id}" aria-expanded="false"><span><strong>${c.label}</strong><small>${E.POSITION_NAMES[c.position]}</small></span>${dd.length > 1 ? spark(dd, c, st) : gauge(c, { value: last.median, status: st, level: 'medium' })}<span class="v t-${st}">${formatValue(c, last.median)}</span></button><div class="tchart" hidden></div></li>`;
     const rowsOff = latest.filter((q) => q.st !== 'good').map(trow).join(''), fine = latest.filter((q) => q.st === 'good' && q.c.when !== 'miss'), rowsOn = fine.map(trow).join('');
     const tempoDays = T.tempoByDay(inSpan), speedDays = T.byDay(inSpan.filter((s) => s.tempo?.handMph).map((s) => ({ date: s.date, value: s.tempo.handMph })));
@@ -1549,7 +1549,7 @@ const SCREENS = {
       const box = row.nextElementSibling, opening = row.getAttribute('aria-expanded') !== 'true';
       $$('.trow[aria-expanded="true"]').forEach((r) => { r.setAttribute('aria-expanded', 'false'); r.nextElementSibling.hidden = true; });
       if (!opening) return;
-      const c = checkFor(id, club), dd = T.byDay(T.readings(inSpan, id));
+      const c = checkFor(id, club), dd = T.byDay(T.readings(inSpan, id, false, true));
       box.innerHTML = `${dayChart(dd, { band: c.range[1] === 180 ? [c.range[0], 180] : c.range, fmt: (v) => formatValue(c, v), label: c.label, status: (v) => statOf(c, v) })}
         <p class="mute small">${dd.length > 1 ? `Each dot is a day’s typical reading, with a bar for how much it varied. Shaded: the target, ${formatRange(c)}.` : `Target ${formatRange(c)}. The chart starts with your second day.`}</p>`;
       box.hidden = false; row.setAttribute('aria-expanded', 'true');

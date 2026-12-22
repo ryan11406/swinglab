@@ -15,11 +15,12 @@ export function offTarget(check, v) {
   return v < lo ? lo - v : v > hi ? v - hi : 0;
 }
 
-const sure = (s, id, all) => s.results.find((r) => r.id === id && r.level !== 'low' && (all || !r.unseen));
+// A reading another check stands in for only counts when it's asked for by name, as your focus is.
+const sure = (s, id, all, keep) => s.results.find((r) => r.id === id && r.level !== 'low' && (all || !r.unseen) && (keep || !r.under));
 
 /** One check's readings, oldest first: [{ date, value, status }]. all: also swings where it was looked for and not found. */
-export function readings(swings, id, all = false) {
-  return swings.map((s) => ({ s, r: sure(s, id, all) })).filter((x) => x.r).sort((a, b) => a.s.date - b.s.date)
+export function readings(swings, id, all = false, keep = false) {
+  return swings.map((s) => ({ s, r: sure(s, id, all, keep) })).filter((x) => x.r).sort((a, b) => a.s.date - b.s.date)
     .map(({ s, r }) => ({ date: s.date, value: r.value, status: r.status, id: s.id }));
 }
 
@@ -131,7 +132,7 @@ export function focus(swings, { club = 'iron', days = 30, max = 60, min = 3, top
   const rows = [];
   for (const c0 of CHECKS) {
     const c = checkFor(c0.id, club);
-    const rs = use.map((s) => ({ s, r: s.results.find((r) => r.id === c.id && r.level !== 'low') })).filter((x) => x.r);
+    const rs = use.map((s) => ({ s, r: s.results.find((r) => r.id === c.id && r.level !== 'low' && !r.under) })).filter((x) => x.r);
     if (rs.length < min) continue;
     const miss = rs.filter((x) => x.r.status !== 'good');
     if (!miss.length) continue;

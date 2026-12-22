@@ -461,7 +461,19 @@ export function checkQuality(track, pos, { view, hand, luma = 120, coverage = 1,
  */
 export const atHit = (pos, hit, count, corrected = {}) => (!Number.isFinite(hit?.i) || corrected?.impact ? pos : movePosition(pos, 'impact', hit.sure || hit.near ? hit.i : clamp(pos.impact, hit.i, hit.i + 1), count) || pos);
 export const atShaft = (pos, shaft, count, corrected = {}) => (!Number.isFinite(shaft?.i) || corrected?.takeaway ? pos : movePosition(pos, 'takeaway', shaft.i, count) || pos);
-export const shown = (swing) => swing.results.filter((r) => !r.quiet);
+/** The checks to list. keep: your focus, which is listed even when another check stands in for it. */
+export const shown = (swing, keep = null) => swing.results.filter((r) => !r.quiet || (r.under && r.id === keep));
+/**
+ * Where the hands are coming down is measured several ways, and they mostly say the same thing. One is listed: Hands in the slot
+ * when the ball was found, otherwise Over the top. The others are still measured, but kept quiet and marked with what stands in
+ * for them, so they aren't listed, drawn, counted or spoken. Without the slot, Hands past your chest still shows if it's the only one off.
+ */
+export function standIn(results) {
+  const get = (id) => results.find((r) => r.id === id), lead = get('d-slot') || get('d-ott');
+  if (!lead) return results;
+  const flagged = lead.side === 'high' && lead.level !== 'low';
+  return results.map((r) => (r === lead || !['d-ott', 'd-pocket', 'd-chesthands'].includes(r.id) || (r.id === 'd-chesthands' && lead.id === 'd-ott' && !flagged) ? r : { ...r, quiet: true, under: lead.id }));
+}
 
 const FAST = new Set(['transition', 'downswing', 'impact', 'follow']);
 export const confidenceLevel = (c) => (c >= 0.7 ? 'high' : c >= 0.45 ? 'medium' : 'low');
@@ -684,7 +696,8 @@ export function measure(track, pos, opts) {
     const quiet = d.when === 'miss' && !d.marked?.(c) && (verdict.status === 'good' || level === 'low' || shaky), unseen = d.unseen?.(c);
     results.push({ id: d.id, position: d.position, value, conf, level, ...verdict, ...(shaky ? { shaky } : {}), ...(quiet ? { quiet } : {}), ...(unseen ? { unseen } : {}), ...(d.frame ? { i: d.frame(c) } : {}) });
   }
-  return { results, tempo: tempo(track, pos, { ...timing, inch: c.inch, realFps }), statuses: statuses(results), priorities: rank(results), detect: { ...detectNotes(track, pos, c.R), size: +c.L.toFixed(3) } };
+  const listed = standIn(results);
+  return { results: listed, tempo: tempo(track, pos, { ...timing, inch: c.inch, realFps }), statuses: statuses(listed), priorities: rank(listed), detect: { ...detectNotes(track, pos, c.R), size: +c.L.toFixed(3) } };
 }
 
 /** Worst confident reading in each position. 'unsure' when nothing there can be trusted. */

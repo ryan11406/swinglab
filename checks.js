@@ -447,7 +447,7 @@ export const CHECKS = [
   {
     id: 'd-ott', view: 'dtl', position: 'downswing', label: 'Over the top', unit: 'in', signed: true, range: [-10, 2.5], margin: 2.5, cap: 0.6, weight: 1, family: 'over-the-top', source: 'guide', joints: [HANDS, 'TSh'],
     value: (c) => c.fromPlane(c.hands('downswing')) - c.fromPlane(c.hands('backswing')),
-    about: 'With your lead arm level on the way down, how far your hands are above or below where they were at the same point going back. Positive means above: over the top. Negative means below: coming from the inside. This follows your hands, not the club.',
+    about: 'With your lead arm level on the way down, how far your hands are above or below where they were at the same point going back. Positive means above: over the top. Negative means below: coming from the inside. This follows your hands, not the club. It stands in for Hands in the slot when the ball can’t be seen in the video.',
     good: 'Your hands are coming down close to or under the path they went back on. That’s swinging from the inside.',
     low: 'Your hands have dropped a long way under your backswing path. Some is good, but this much can leave the club stuck behind you, with blocks and hooks.',
     high: 'Your hands are coming down well above the path they went back on. That’s over the top, and it’s the usual cause of pulls and slices.',
@@ -458,7 +458,7 @@ export const CHECKS = [
     // Only with the real ball: a guessed one can be several inches off, and so would this be. The top is the wedge's own top edge:
     // tour players measured by eye come down through the upper half of the slot, some right at that edge.
     value: (c) => c.aboveSlot(c.levelDown()),
-    about: 'With your lead arm level coming down, how far your hands are above or below the middle of the slot, the blue wedge from the ball up to your trail shoulder. Positive is above it, out toward the ball: steep. Negative is below it. It’s set by your own ball and setup, so it doesn’t depend on your backswing or on where your top is. That’s the difference from Over the top, which compares your hands with your own path going back. This follows your hands, not the club, and only shows when the ball can be seen in the video.',
+    about: 'With your lead arm level coming down, how far your hands are above or below the middle of the slot, the blue wedge from the ball up to your trail shoulder. Positive is above it, out toward the ball: steep. Negative is below it. It’s set by your own ball and setup, so it doesn’t depend on your backswing or on where your top is. This follows your hands, not the club. It needs the ball to be seen in the video. When it isn’t, you’ll see Over the top here instead.',
     good: 'Your hands are in the slot, with room to swing from the inside.',
     low: 'Your hands are well under the slot, behind you. The club can get stuck there, with blocks and hooks.',
     high: 'Your hands are above the slot, out toward the ball, so the club comes down steep. That can happen even when they’re inside the path they took going back.',

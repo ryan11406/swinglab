@@ -24,7 +24,7 @@ test('hands past the chest only shows on a swing that does it, at both frame rat
   for (const fps of [60, 240]) for (const hand of ['right', 'left']) for (let k = 0; k < 8; k++) {
     const good = get(swing({ fps, hand, seed: 3 + k * 7 }), 'd-chesthands'), bad = get(swing({ fps, hand, seed: 3 + k * 7, change: { across: bump(0.86, 1.14, -0.4) } }), 'd-chesthands');
     assert.equal(good.status, 'good'); assert.equal(good.quiet, true, 'kept off the screen');
-    assert.equal(bad.status, 'issue', `${bad.value}`); assert.equal(bad.quiet, undefined, 'shown');
+    assert.equal(bad.status, 'issue', `${bad.value}`); assert.ok(!bad.quiet || bad.under === 'd-ott', 'shown, unless Over the top already says it');
   }
 });
 test('it reads the same at 60 and 240 frames a second, because it’s worked out between frames', () => {
@@ -309,4 +309,16 @@ test('impact goes to where the ball left, unless you set it or there are too few
   assert.equal(E.atHit(pos, { i: 56, sure: true }, 100).impact, 56); assert.equal(E.atHit(pos, { i: 56, near: true }, 100).impact, 56);
   assert.equal(E.atHit(pos, { i: 56 }, 100).impact, 57, 'slow video: between that frame and the next'); assert.equal(E.atHit(pos, { i: 60 }, 100).impact, 60);
   for (const hit of [null, undefined, { i: 48, sure: true }, { i: 70, sure: true }]) assert.equal(E.atHit(pos, hit, 100), pos); assert.equal(E.atHit(pos, { i: 56, sure: true }, 100, { impact: true }), pos);
+});
+
+test('coming down, one hands check is listed: the slot with the ball, over the top without it, and your focus either way', () => {
+  const SAME = ['d-ott', 'd-pocket', 'd-slot', 'd-chesthands'], ids = (r, keep) => E.shown(r, keep).filter((q) => SAME.includes(q.id)).map((q) => q.id);
+  for (const across of [() => 0, bump(0.86, 1.14, -0.9), bump(0.86, 1.14, 0.7)]) for (const ball of [true, false]) {
+    const { frames, width } = simulate({ view: 'dtl', fps: 60, change: { across } }), o = { view: 'dtl', hand: 'right', heightIn: 70, width, srcFps: 60, luma: 120 }, r = E.analyze(frames, o), R = E.roles('right'), inch = (0.491 * 70) / E.legLength(r.track), A = r.track[r.pos.address].p;
+    const m = E.measure(r.track, r.pos, { ...o, realFps: 60, quality: [], timing: r.timing, ball: ball ? [A[R.LWr][0] + 20 / inch, A[R.LAn][1] + 2 / inch] : null });
+    const list = ids(m); assert.equal(list[0], ball ? 'd-slot' : 'd-ott'); assert.ok(list.length === 1 || (!ball && list[1] === 'd-chesthands'), `${list}`);
+    assert.ok(ids(m, 'd-pocket').includes('d-pocket')); assert.ok(!m.priorities.includes('d-pocket') && (!ball || !m.priorities.includes('d-ott')));
+    const s = [{ id: '1', date: 1, view: 'dtl', results: m.results }]; assert.equal(T.readings(s, 'd-pocket').length, 0); assert.equal(T.readings(s, 'd-pocket', false, true).length, m.results.find((q) => q.id === 'd-pocket').level === 'low' ? 0 : 1);
+    assert.ok(swingNarrative({ view: 'dtl', results: m.results }).join(' ').length > 50);
+  }
 });
