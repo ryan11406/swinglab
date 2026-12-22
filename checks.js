@@ -481,7 +481,7 @@ export function formatValue(check, v) {
   if (check.aim) { const r = Math.round(Math.abs(v)); return r === 0 ? 'Square' : `${r}° ${v > 0 ? 'open' : 'closed'}`; }
   const sign = check.signed || check.unit === 'in' ? (v > 0.24 ? '+' : v < -0.24 ? '−' : '') : v < -0.5 ? '−' : '';
   const a = Math.abs(v);
-  if (check.unit === 'in') { const r = Math.round(a * 2) / 2; return `${r ? sign : ''}${r} in`; }
+  if (check.unit === 'in') { const r = Math.round(a * 2) / 2; return `${r ? sign : ''}${r}\u00a0in`; }
   if (check.unit === '×') return `${v.toFixed(1)}×`;
   const r = Math.round(a);
   return `${r ? sign : ''}${r}${check.unit}`;
@@ -489,7 +489,7 @@ export function formatValue(check, v) {
 export function formatRange(check) {
   if (check.aim) return `within ${check.range[1]}° of parallel`;
   const n = (v) => (check.unit === '×' ? v.toFixed(1) : `${v < 0 ? '−' : ''}${Math.round(Math.abs(v) * (check.unit === 'in' ? 2 : 1)) / (check.unit === 'in' ? 2 : 1)}`);
-  const u = check.unit === 'in' ? ' in' : check.unit;
+  const u = check.unit === 'in' ? '\u00a0in' : check.unit; // no break before the unit
   if (check.unit === '°' && check.range[1] === 180) return `${n(check.range[0])}° or more`;
   return `${n(check.range[0])} to ${n(check.range[1])}${u}`;
 }

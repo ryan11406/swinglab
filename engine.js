@@ -344,6 +344,21 @@ export function findPositions(track, view, hand) {
   return { address, takeaway, backswing, top, transition, downswing, impact, follow, finish };
 }
 
+/** The part of the picture you take up over the whole swing, with a little room around it: [x0, y0, x1, y1] in picture heights. */
+export function swingBox(track, pos, width = 9 / 16) {
+  const L = legLength(track), xs = [], ys = [];
+  for (const { p } of track.slice(pos.address, pos.finish + 1)) for (const q of p) if (q[2] > 0.3) { xs.push(q[0]); ys.push(q[1]); }
+  if (!L || !xs.length) return [0, 0, width, 1];
+  return [Math.max(0, Math.min(...xs) - 0.25 * L), Math.max(0, Math.min(...ys) - 0.3 * L), Math.min(width, Math.max(...xs) + 0.25 * L), Math.min(1, Math.max(...ys) + 0.15 * L)].map((v) => +v.toFixed(3));
+}
+/** The smallest crop of a given shape (width over height) that holds the box and stays inside the picture. */
+export function cropTo(box, shape, width = 9 / 16) {
+  const [x0, y0, x1, y1] = box || [0, 0, width, 1];
+  const h = Math.min(Math.max(y1 - y0, (x1 - x0) / shape), 1, width / shape), w = h * shape;
+  // When the box is taller than the crop can be, keep the feet and hands rather than the space overhead.
+  return { x: clamp((x0 + x1) / 2 - w / 2, 0, width - w), y: clamp(y1 - y0 > h ? y1 - h : (y0 + y1) / 2 - h / 2, 0, 1 - h), w, h };
+}
+
 /** Keep hand-corrected positions in order. Returns null when the move isn't possible. */
 export function movePosition(pos, name, index, count) {
   const k = POSITIONS.indexOf(name);

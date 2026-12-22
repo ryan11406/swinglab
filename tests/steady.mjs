@@ -84,3 +84,18 @@ test('a session is compared with the month before it: same angle, same club, eno
   assert.deepEqual(T.before([...now, ...old, ...others], now, 'd-early'), { n: 5, misses: 4 });
   assert.equal(T.before([...now, ...old.slice(0, 4)], now, 'd-early'), null);
 });
+
+// ───────────── pictures cropped to the golfer ─────────────
+test('the crop holds the golfer, keeps its shape and never leaves the picture', () => {
+  for (const view of ['dtl', 'face']) for (const scale of [0.13, 0.2, 0.42]) {
+    const r = analyze({ view, scale }), W = 9 / 16, box = E.swingBox(r.track, r.pos, W);
+    for (const shape of [0.72, 0.74]) {
+      const c = E.cropTo(box, shape, W);
+      assert.ok(Math.abs(c.w / c.h - shape) < 1e-9);
+      assert.ok(c.x >= -1e-9 && c.y >= -1e-9 && c.x + c.w <= W + 1e-9 && c.y + c.h <= 1 + 1e-9, `${view} ${scale}`);
+      assert.ok(c.y + c.h >= box[3] - 1e-9, 'feet kept');
+      if (scale < 0.3) assert.ok(c.h < 0.75, `small golfers are zoomed in on: ${c.h}`);
+    }
+  }
+  assert.deepEqual(E.cropTo(undefined, 0.74, 9 / 16).x >= 0, true, 'swings saved before crops existed');
+});
