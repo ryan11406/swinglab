@@ -198,3 +198,10 @@ select, input[type="number"] { font: inherit; font-weight: 600; color: var(--cha
 
 /* Settings: Advanced */
 .adv { margin-top: 30px; border-top: 1px solid var(--line); padding-top: 10px; } .adv > summary { font-size: 20px; color: var(--chalk); min-height: 44px; display: flex; align-items: center; } .adv h2:first-of-type { margin-top: 14px; }
+
+/* Home, once there are swings: the art moves beside the title so your numbers start higher up */
+.hero.brief { height: calc(var(--top) + 168px); } .hero.brief svg { position: absolute; right: -14px; bottom: 0; width: 230px; margin: 0; } .hero.brief h1 { position: relative; font-size: 38px; padding-top: 64px; }
+.main.two { flex-direction: column; gap: 1px; } .main small { font-size: 14px; font-weight: 600; opacity: 0.72; }
+.card .second { background: #2c4d47; }
+.tips { margin-top: 10px; } .tips summary { min-height: 44px; display: flex; align-items: center; } .tips p { padding-bottom: 2px; }
+.lastshot .extra { font-size: 15px; font-weight: 600; line-height: 1.3; }

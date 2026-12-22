@@ -58,10 +58,15 @@ const blobURL = async (f) => URL.createObjectURL(new Blob([await (await stored(f
 
 // One tracker per model: the standard one watches the live camera, the chosen one analyzes.
 const tasks = {}, starting = {};
+// iOS can take the graphics chip away while the app is in the background. The tracker then looks alive but finds nobody
+// or throws, so any tracker from before a trip away is replaced the next time it's asked for.
+let trips = 0;
+globalThis.document?.addEventListener?.('visibilitychange', () => { if (document.visibilityState === 'hidden') trips++; });
 let stamp = 0;
 const close = (model) => { try { tasks[model]?.task.close?.(); } catch { /* already gone */ } delete tasks[model]; };
 
 async function create(delegate, model) {
+  const born = trips; // a trip away while it loads counts too
   const lib = await import(/* from the copy on the phone */ await blobURL(FILES.lib));
   const fileset = { wasmLoaderPath: await blobURL(FILES.loader), wasmBinaryPath: await blobURL(FILES.wasm) };
   const task = await lib.PoseLandmarker.createFromOptions(fileset, {
@@ -70,7 +75,7 @@ async function create(delegate, model) {
     runningMode: 'VIDEO', numPoses: 1,
     minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
   });
-  return { task, delegate };
+  return { task, delegate, trips: born };
 }
 
 /**
@@ -79,7 +84,7 @@ async function create(delegate, model) {
  */
 export async function startPose(prefer = 'GPU', model = 'full') {
   const cur = tasks[model];
-  if (cur && (prefer === 'GPU' || cur.delegate === prefer)) return cur;
+  if (cur && cur.trips === trips && (prefer === 'GPU' || cur.delegate === prefer)) return cur;
   if (starting[model]) return starting[model];
   starting[model] = (async () => {
     close(model);

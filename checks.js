@@ -311,8 +311,8 @@ export const CHECKS = [
     lowDrills: d('hinge'), highDrills: d('hinge', 'mirror'), draw: 'trail-leg',
   },
   {
-    id: 'd-takehands', view: 'dtl', position: 'takeaway', label: 'Takeaway path', unit: 'in', range: [-4, 3.5], margin: 2.5, cap: 0.7, weight: 0.7, family: 'takeaway-path', source: 'guide', joints: [HANDS],
-    value: (c) => c.along(c.hands('address'), c.hands('takeaway')),
+    id: 'd-takehands', view: 'dtl', position: 'takeaway', label: 'Takeaway path', unit: 'in', range: [-4, 4], margin: 2.5, cap: 0.7, weight: 0.7, family: 'takeaway-path', source: 'guide', joints: [HANDS],
+    value: (c) => c.handsAlong('address', 'takeaway'),
     about: 'Whether your hands move inside (in toward your body) or outside (out toward the ball) as you start back. Negative is inside. This follows your hands, not the clubhead.',
     good: 'Your hands start back on a neutral path, neither whipped inside nor pushed out.',
     low: 'Your takeaway is going inside: your hands are pulling in behind you early. The club gets stuck behind you and often loops over the top on the way down.',
@@ -493,6 +493,9 @@ export function formatRange(check) {
   if (check.unit === '°' && check.range[1] === 180) return `${n(check.range[0])}° or more`;
   return `${n(check.range[0])} to ${n(check.range[1])}${u}`;
 }
+const AT = { address: 'at address', takeaway: 'in the takeaway', backswing: 'in the backswing', top: 'at the top', transition: 'in transition', downswing: 'in the downswing', impact: 'at impact', follow: 'in the follow-through', finish: 'at the finish' };
+/** A check with where it's read: "Hip sway at the top". Not repeated when the name already says it, like "Takeaway path". */
+export const checkTitle = (check) => (check.label.toLowerCase().startsWith(check.position) ? check.label : `${check.label} ${AT[check.position]}`);
 /** Which way a distance points, in words. */
 export function direction(check, v) {
   if (check.unit !== 'in' || Math.abs(v) < 0.25) return '';

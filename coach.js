@@ -78,31 +78,35 @@ export const clearMiss = (c, r) => r.status !== 'good' && r.level !== 'low' && r
  * swing: { results, view, club, stick }.
  * told: ids the setup check already called on this swing. body: speak hip depth and posture too.
  * max: how many misses to say, biggest first. One per fault, and never the same words twice. id and side are the biggest's.
+ * held: hip and posture misses that were clear but kept quiet because `body` is off, so the screen can still show them.
  */
 export function spokenCall({ results, view, club = 'iron', stick = null }, { told = [], body = false, max = 1 } = {}) {
-  const quiet = { kind: 'quiet' }, misses = [], swingPart = [];
+  const held = [], quiet = { kind: 'quiet', held }, misses = [], swingPart = [];
   let blocked = false;
   for (const r of results) {
     const c = checkFor(r.id, club);
     if (!c || c.view !== view) continue;
     if (c.aim && !stick) continue; // without a stick, these depend on exactly where the phone sits
     if (r.position !== 'address' && CUES[r.id]) swingPart.push(r);
+    // The answer changes if the timing is a frame out: not sure enough to call it a miss, or to call the swing good.
+    if (r.shaky && r.level !== 'low') { blocked = true; continue; }
     if (!clearMiss(c, r)) continue;
     const text = CUES[r.id]?.[r.side];
+    if (text && unproven(c) && !body) held.push(r.id);
     if (!text || told.includes(r.id) || (unproven(c) && !body)) { blocked = true; continue; } // off, but not for saying
     misses.push({ id: r.id, side: r.side, text, family: c.family, score: Math.min(r.severity, 2.5) * c.weight * r.conf * (1.16 - 0.02 * POSITIONS.indexOf(r.position)) });
   }
   if (misses.length) {
     const said = [];
     for (const m of misses.sort((a, b) => b.score - a.score)) if (said.length < max && !said.some((q) => q.family === m.family || q.text === m.text)) said.push(m);
-    return { kind: 'miss', id: said[0].id, side: said[0].side, text: said.map((m) => m.text).join('. ') };
+    return { kind: 'miss', id: said[0].id, side: said[0].side, held, text: said.map((m) => m.text).join('. ') };
   }
   if (blocked) return quiet;
   // Nothing clearly missed. Only call it good if enough of the swing was seen, the downswing and impact included.
   const sure = swingPart.filter((r) => r.level !== 'low');
   const seen = (p) => sure.some((r) => r.position === p);
   if (!seen('downswing') || !seen('impact') || sure.length < swingPart.length * ENOUGH) return quiet;
-  return { kind: 'good', text: 'Good swing' };
+  return { kind: 'good', text: 'Good swing', held };
 }
 
 // ───────────── before the swing ─────────────

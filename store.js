@@ -5,13 +5,26 @@ const open = () => new Promise((ok, no) => {
   r.onupgradeneeded = () => { for (const s of ['swings', 'tracks', 'videos', 'jobs']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); };
   r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
 });
+// iPhones can cut an app off from its own database after it has been in the background, and every read and save then
+// fails until the app is restarted. So a dropped connection is forgotten, and the work is tried once more on a new one.
 let db;
-const base = async () => (db ||= await open());
+const base = async () => {
+  if (!db) { db = await open(); const mine = db, gone = () => { if (db === mine) db = null; }; db.onclose = gone; db.onversionchange = () => { mine.close(); gone(); }; }
+  return db;
+};
+const lost = (e) => ['InvalidStateError', 'UnknownError', 'AbortError'].includes(e?.name) || /connection|server lost/i.test(e?.message || '');
 // Reading something that isn't there gives undefined.
-const run = async (stores, mode, fn) => {
+const attempt = async (stores, mode, fn) => {
   const t = (await base()).transaction(stores, mode);
   const out = fn(...stores.map((s) => t.objectStore(s)));
   return new Promise((ok, no) => { t.oncomplete = () => ok(out instanceof IDBRequest ? out.result : out); t.onerror = t.onabort = () => no(t.error || new Error('Couldn’t save')); });
+};
+const run = async (stores, mode, fn) => {
+  try { return await attempt(stores, mode, fn); } catch (e) {
+    if (!lost(e)) throw e; // no room, for example: trying again won't help
+    const old = db; db = null; try { old?.close(); } catch { /* already gone */ }
+    return attempt(stores, mode, fn);
+  }
 };
 
 /** Poses take far less room as one block of numbers. */
@@ -113,7 +126,7 @@ export async function makeBackup() {
   const index = [], parts = [];
   const written = new Set();
   for (const swing of await listSwings()) {
-    const key = videoKey(swing), track = await run(['tracks'], 'readonly', (s) => s.get(swing.id)), video = written.has(key) ? null : await getVideo(key);
+    const key = videoKey(swing), track = (await run(['tracks'], 'readonly', (s) => s.get(swing.id))) || { joints: 19, data: new Float32Array(0) }, video = written.has(key) ? null : await getVideo(key);
     if (video) written.add(key);
     index.push({ swing, joints: track.joints, track: track.data.byteLength, video: video?.size || 0, type: video?.type || '' });
     parts.push(track.data); if (video) parts.push(video);
@@ -121,20 +134,28 @@ export async function makeBackup() {
   const text = new TextEncoder().encode(JSON.stringify({ settings: settings.read(), index }));
   return new Blob([MARK, new Uint32Array([text.length]), text, ...parts], { type: 'application/octet-stream' });
 }
+/**
+ * Puts back what's missing and never writes over what's here: a swing still on this phone keeps its own copy, with any
+ * tag, moved position or marked stick added since the backup. On a phone with no swings, your settings come back too.
+ * Returns how many swings were in the file and how many were put back.
+ */
 export async function readBackup(file) {
   const m = MARK.length;
   if ((await file.slice(0, m).text()) !== MARK) throw new Error('That isn’t a SwingLab backup file.');
   const len = new Uint32Array(await file.slice(m, m + 4).arrayBuffer())[0];
-  const { index } = JSON.parse(await file.slice(m + 4, m + 4 + len).text());
+  const { index, settings: saved } = JSON.parse(await file.slice(m + 4, m + 4 + len).text());
+  const here = new Map((await listSwings()).map((s) => [s.id, s])), empty = !here.size;
+  let added = 0;
   let at = m + 4 + len;
   const stray = '[object IDBRequest]'; // versions before 1.24 wrote this after a swing that had no video
   for (const e of index) {
     const data = new Float32Array(await file.slice(at, at + e.track).arrayBuffer()); at += e.track;
     const video = e.video ? new Blob([await file.slice(at, at + e.video).arrayBuffer()], { type: e.type }) : null; at += e.video;
     if (!e.video && (await file.slice(at, at + stray.length).text()) === stray) at += stray.length;
-    // A backup from before you tagged this shot doesn't wipe the tag.
-    const now = e.swing.shot ? null : await getSwing(e.swing.id);
-    await saveSwing(now?.shot ? { ...e.swing, shot: now.shot } : e.swing, unpackTrack({ joints: e.joints, data }), video);
+    const mine = here.get(e.swing.id);
+    if (!mine) added++;
+    await saveSwing(mine || e.swing, data.length ? unpackTrack({ joints: e.joints, data }) : null, video);
   }
-  return index.length;
+  if (empty && saved) { const { ready, measuredWith, ...keep } = saved; settings.write(keep); }
+  return { total: index.length, added };
 }

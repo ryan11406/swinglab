@@ -1,7 +1,7 @@
 // A plain-language summary of one swing: what's working, what isn't, and how the pieces connect.
 // Pure: no screen, no storage, so it can be tested. Low-confidence readings are left out.
 
-import { checkFor } from './checks.js';
+import { checkFor, checkTitle } from './checks.js';
 
 const PHASES = [
   ['Setup', ['address']],
@@ -77,7 +77,7 @@ export function swingStory(swing) {
   const p = swing.priorities?.[0], r = p && get(p);
   if (r) {
     const c = checkFor(p, club), ds = r.side === 'low' ? c.lowDrills : c.highDrills;
-    first = { label: `${c.label} ${AT[c.position]}`, drill: ds?.[0]?.name || null };
+    first = { label: checkTitle(c), drill: ds?.[0]?.name || null };
   }
   return { headline, phases, links, first, unsure };
 }

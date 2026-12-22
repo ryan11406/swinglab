@@ -140,6 +140,16 @@ export function focus(swings, { club = 'iron', days = 30, max = 60, min = 3, top
   return { items, n: use.length, from: use[use.length - 1].date, to: use[0].date };
 }
 
+/**
+ * How often one check missed in the `days` before a session, for the same angle and club, so a session can be compared
+ * with what came before it. Returns { n, misses }, or null when there are too few readings to compare.
+ */
+export function before(all, session, id, { days = 30, min = 5 } = {}) {
+  const one = session[0], start = Math.min(...session.map((s) => s.date)), ids = new Set(session.map((s) => s.id));
+  const rs = readings(ofClub(all, one.club || 'iron').filter((s) => !ids.has(s.id) && s.view === one.view && s.date < start && s.date >= start - days * DAY), id);
+  return rs.length >= min ? { n: rs.length, misses: rs.filter((r) => r.status !== 'good').length } : null;
+}
+
 // ───────────── good shots against bad shots ─────────────
 
 export const SHOTS_NEEDED = 8;

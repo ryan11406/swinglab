@@ -145,6 +145,25 @@ export function bestOf(a, b) {
   return [a[0] * k + b[0] * (1 - k), a[1] * k + b[1] * (1 - k), Math.max(a[2] ?? 1, b[2] ?? 1)];
 }
 const handsOf = (f) => bestOf(f.p[SLOT.lWr], f.p[SLOT.rWr]);
+
+/**
+ * Your setup, averaged over the moment you stood still before the swing. Almost every reading is a change since setup,
+ * so one shaky frame there would tilt all of them. Walks back from address while the body and hands stay put, for up to
+ * 0.4 s of video, and takes the middle of each joint. How visible each joint was still comes from the address frame.
+ */
+export function settledFrame(track, i, L = legLength(track)) {
+  const f0 = track[i], from = track.slice(0, i + 1), keys = [SLOT.lSh, SLOT.rSh, SLOT.lHip, SLOT.rHip, SLOT.lAn, SLOT.rAn], use = [];
+  if (!f0 || !L) return f0;
+  const H = handsOf(f0);
+  for (let k = from.length - 1; k >= 0 && f0.t - track[k].t <= 0.4 && use.length < 60; k--) {
+    const f = track[k];
+    if (keys.some((j) => dist(f.p[j], f0.p[j]) > 0.045 * L) || dist(handsOf(f), H) > 0.045 * L) break;
+    use.push(f);
+  }
+  if (use.length < 3) return f0;
+  const middle = (key) => f0[key].map((q, j) => q.map((v, c) => (key === 'p' && c === 2 ? v : median(use.map((f) => f[key][j][c])))));
+  return { t: f0.t, p: middle('p'), w: f0.w && use.every((f) => f.w) ? middle('w') : f0.w };
+}
 const chestOf = (f) => mid(f.p[SLOT.lSh], f.p[SLOT.rSh]);
 
 /** Hand height over the shoulders in leg lengths. About -0.6 at address, +0.2 at the top. Same in both views. */
@@ -424,12 +443,24 @@ export function stickAim(stick, { width = 9 / 16, hand = 'right' } = {}) {
 export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, width = 9 / 16, stick = null }) {
   const R = roles(hand), sign = hand === 'left' ? -1 : 1, L = legLength(track);
   const inch = (0.491 * heightIn) / L; // hip to ankle is about 49% of height
-  const at = (name) => track[typeof name === 'number' ? name : pos[name]];
+  let setup = null;
+  const at = (name) => (name === 'address' ? (setup ||= settledFrame(track, pos.address, L)) : track[typeof name === 'number' ? name : pos[name]]);
   const pt = (name, j) => at(name).p[R[j]];
   const hip = (n) => mid(pt(n, 'LHip'), pt(n, 'THip')), chest = (n) => mid(pt(n, 'LSh'), pt(n, 'TSh'));
   const head = (n) => mid(pt(n, 'LEar'), pt(n, 'TEar')), hands = (n) => bestOf(pt(n, 'LWr'), pt(n, 'TWr'));
   const along = (a, b) => (b[0] - a[0]) * sign * inch; // toward the target face-on, toward the ball down the line
   const world = (n, j) => at(n).w?.[R[j]];
+  /**
+   * How far the hands moved sideways between two moments, following the same wrist in both. Down the line the lead
+   * wrist is often hidden at setup and seen later, and the wrists are a few inches apart on the grip: switching from
+   * one to the other would look like movement.
+   */
+  const handsAlong = (a, b) => {
+    const clear = (q) => Math.max(0.02, (q[2] ?? 1) - 0.15) ** 2;
+    let sum = 0, total = 0;
+    for (const j of ['LWr', 'TWr']) { const k = clear(pt(a, j)) * clear(pt(b, j)); sum += k * along(pt(a, j), pt(b, j)); total += k; }
+    return sum / total;
+  };
 
   /**
    * Signed distance of a point from the plane line, in inches, as seen down the line.
@@ -477,7 +508,22 @@ export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, w
     shoulders: () => settled(jw('LSh'), jw('TSh')) - ref,
     stick: ref,
   };
-  return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, along, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
+  return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, along, handsAlong, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
+}
+
+// How wrong the timing of a fast position can easily be: about one frame at 60 a second.
+const SLIP = 1 / 60, MOVING = ['transition', 'downswing', 'impact', 'follow'];
+/** The same positions with the fast ones a moment earlier (way -1) or later (way 1). Positions set by hand stay put. */
+export function slipped(track, pos, way, { slow = 1, corrected = {} } = {}) {
+  const out = { ...pos };
+  for (const p of MOVING) {
+    if (corrected[p]) continue;
+    const t = track[pos[p]].t + way * SLIP * slow;
+    let i = pos[p] + way;
+    while (track[i + way] && Math.abs(track[i + way].t - t) < Math.abs(track[i].t - t)) i += way;
+    out[p] = clamp(i, pos.top + 1, track.length - 1);
+  }
+  return out;
 }
 
 /** Score one value against its range. Returns good, work or issue, and how far outside in margins. */
@@ -493,6 +539,8 @@ export function measure(track, pos, opts) {
   const soft = quality.reduce((k, q) => k * ({ dim: 0.8, small: 0.8, moved: 0.75, handsOut: 0.85, others: 0.7 }[q.code] || 1), 1);
   const rate = realFps >= 200 ? 1 : realFps >= 100 ? 0.97 : realFps >= 50 ? 0.9 : 0.6;
   const results = [];
+  // Every check is read again with the fast positions a frame early and a frame late, to see if its answer survives.
+  const either = [-1, 1].map((way) => makeContext(track, slipped(track, pos, way, { slow: timing?.slow, corrected }), opts));
   for (const d0 of CHECKS) {
     const d = checkFor(d0.id, opts.club); // driver targets where they differ
     if (d.view !== view) continue;
@@ -507,9 +555,17 @@ export function measure(track, pos, opts) {
     if (FAST.has(d.position) && !corrected[d.position]) conf *= rate;
     if (d.needsRate && realFps < d.needsRate) conf = Math.min(conf, 0.4);
     if (d.doubt) conf *= d.doubt(c);
-    results.push({ id: d.id, position: d.position, value, conf, level: confidenceLevel(conf), ...judge(value, d.range, d.margin) });
+    const verdict = judge(value, d.range, d.margin);
+    // Shaky: a miss that disappears a frame either way, or a good reading that turns into a clear miss.
+    const shaky = FAST.has(d.position) && !corrected[d.position] && either.some((k) => {
+      let v; try { v = d.value(k); } catch { v = NaN; }
+      if (!Number.isFinite(v)) return false;
+      const q = judge(v, d.range, d.margin);
+      return verdict.status === 'good' ? q.severity >= 0.5 : q.side !== verdict.side;
+    });
+    results.push({ id: d.id, position: d.position, value, conf, level: confidenceLevel(conf), ...verdict, ...(shaky ? { shaky } : {}) });
   }
-  return { results, tempo: tempo(track, pos, { ...timing, inch: c.inch, realFps }), statuses: statuses(results), priorities: rank(results), detect: detectNotes(track, pos, c.R) };
+  return { results, tempo: tempo(track, pos, { ...timing, inch: c.inch, realFps }), statuses: statuses(results), priorities: rank(results), detect: { ...detectNotes(track, pos, c.R), size: +c.L.toFixed(3) } };
 }
 
 /** Worst confident reading in each position. 'unsure' when nothing there can be trusted. */
@@ -529,7 +585,7 @@ export function rank(results) {
     .filter((r) => r.status !== 'good' && r.level !== 'low')
     .map((r) => {
       const d = CHECKS.find((k) => k.id === r.id);
-      return { id: r.id, family: d.family, score: Math.min(r.severity, 2.5) * d.weight * r.conf * (1.16 - 0.02 * POSITIONS.indexOf(r.position)) };
+      return { id: r.id, family: d.family, score: Math.min(r.severity, 2.5) * d.weight * r.conf * (r.shaky ? 0.7 : 1) * (1.16 - 0.02 * POSITIONS.indexOf(r.position)) };
     })
     .sort((a, b) => b.score - a.score)
     .filter((r) => !seen.has(r.family) && seen.add(r.family))
@@ -556,7 +612,8 @@ export function tempo(track, pos, { slow = 1, mixed = false, inch, realFps = 60 
 
 /**
  * How clearly each position was seen, kept with the swing so failures can be traced later.
- * hands: how visible the best wrist was. body: the weakest of shoulders and hips.
+ * hands: how visible the best wrist was. body: the weakest of shoulders and hips. measure() adds size: leg length in
+ * picture heights.
  */
 export function detectNotes(track, pos, R) {
   const out = {};
@@ -570,7 +627,8 @@ export function detectNotes(track, pos, R) {
 // ───────────── the whole thing ─────────────
 
 /**
- * raw: frames from the pose model. opts: { view, hand, heightIn, width, srcFps, luma, coverage }.
+ * raw: frames from the pose model. opts: { view, hand, heightIn, width, srcFps, luma, coverage, live }.
+ * live: recorded by SwingLab's own camera, so it runs at true speed however slow the swing was.
  * Returns { ok, problems, … }. `ok` is false when the video shouldn't be judged.
  */
 export function analyze(raw, opts) {
@@ -580,7 +638,7 @@ export function analyze(raw, opts) {
   if (seen.length < 12 || coverage < 0.5) return fail('noPerson');
   const rough = locateSwing(seen);
   if (!rough) return fail('noSwing');
-  const slow = slowFactor(seen[rough.low].t - seen[rough.top].t), realFps = (opts.srcFps || 60) * slow;
+  const slow = opts.live ? 1 : slowFactor(seen[rough.low].t - seen[rough.top].t), realFps = (opts.srcFps || 60) * slow;
   const L = legLength(seen);
   let jumps = 0;
   for (let i = 1; i < seen.length; i++) if (seen[i].t - seen[i - 1].t < 0.2 && dist(mid(seen[i].p[9], seen[i].p[10]), mid(seen[i - 1].p[9], seen[i - 1].p[10])) > L * 0.45) jumps++;
@@ -594,7 +652,6 @@ export function analyze(raw, opts) {
   if (realFps < 45) problems.push({ code: 'slowVideo', title: 'Low frame rate', text: 'At 30 frames a second the downswing is only a few frames. Film in Slo-mo for better readings.' });
   const timing = { slow, mixed: slow > 1 };
   const m = measure(track, pos, { ...opts, realFps, quality: problems, timing });
-  m.detect.size = +legLength(track).toFixed(3); // leg length in picture heights
   return { ok: !problems.some((p) => p.blocking), problems, track, pos, timing, realFps, stick: opts.stick || null, club: opts.club || 'iron', ...m };
 }
 
