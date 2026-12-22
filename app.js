@@ -2,6 +2,7 @@ import * as E from './engine.js';
 import { checkFor, CLUBS, checkById, CHECKS, formatValue, formatRange, direction, checkTitle } from './checks.js';
 import { golferAt, project, figureSVG, figureShapes, TRUE_TIMES } from './body.js';
 import { drawOverlay, COLOR } from './overlay.js';
+import { modelFor, guideFor } from './model.js';
 import * as Pose from './pose.js';
 import * as M from './media.js';
 import * as S from './store.js';
@@ -11,7 +12,7 @@ import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
 import { spokenCall, SetupWatcher, TOPICS, drillResult, drillStep, framing, phoneTilt, FramingHelp } from './coach.js';
 
-const VERSION = '1.33';
+const VERSION = '1.34';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -907,7 +908,7 @@ const SCREENS = {
       const got = await lookForClub(s, track, blob, live); if (!got || !live()) return;
       const [shaft, thumb] = got, now = await S.getSwing(id); if (!now || !needsClub(now)) return;
       applyClub(now, track, shaft, thumb);
-      await S.saveSwing(now, null, null); if (live() && shaft.to) go('results', { id, fresh }, { keep: false, y: scrollY });
+      await S.saveSwing(now, null, null); if (live() && Number.isFinite(shaft.i)) go('results', { id, fresh }, { keep: false, y: scrollY });
     })().catch(() => {});
     const del = $('#del'); let sure = false;
     del.addEventListener('click', async () => { if (!sure) { sure = true; del.textContent = 'Delete?'; setTimeout(() => { sure = false; if (del.isConnected) del.innerHTML = icon('trash'); }, 3000); return; } await S.deleteSwing(id); toast('Swing deleted'); go(s.batch ? 'session' : 'home', s.batch ? { batch: s.batch } : {}, { keep: false }); });
@@ -1259,7 +1260,7 @@ const SCREENS = {
     };
     const keys = () => {
       $$('[data-layer]').forEach((b) => b.setAttribute('aria-pressed', layers[b.dataset.layer]));
-      $('#ckey').innerHTML = [layers.lines && `<b style="color:${COLOR.hipline}">Pink</b>: hips at address. <b>White</b>: spine${A.s.view === 'dtl' ? `. <b style="color:${COLOR.path}">Teal</b>: hand path` : ''}.`, layers.club && `<b style="color:${COLOR.club}">Purple</b>: the model’s hands and club, sized to each golfer.`].filter(Boolean).join(' ');
+      $('#ckey').innerHTML = [layers.lines && `<b style="color:${COLOR.hipline}">Pink</b>: hips at address. <b>White</b>: spine${A.s.view === 'dtl' ? `. <b style="color:${COLOR.path}">Teal</b>: hand path` : ''}.`, layers.club && `<b style="color:${COLOR.club}">Purple</b>: the model’s hands and club, sized to each golfer.${A.s.view === 'dtl' ? ` <b style="color:${COLOR.sky}">Blue wedge</b>: the swing plane zone, from the ball up the shaft line at setup and up through the trail shoulder.` : ''}`].filter(Boolean).join(' ');
     };
     $$('[data-layer]').forEach((b) => b.addEventListener('click', () => { layers[b.dataset.layer] = !layers[b.dataset.layer]; S.settings.write({ layers3: layers }); keys(); draw(); }));
     keys();
@@ -1755,8 +1756,8 @@ async function finishSwing(r, opts) {
   go('results', { id: swing.id, fresh: true }, { keep: false });
 }
 
-/** The club hasn't been looked for on both sides yet. Marks you made are kept. */
-const needsClub = (s) => !s.shaft || (!s.shaft.both && s.shaft.by !== 'you');
+/** The club hasn't been looked for on both sides, or timed when it's on line, yet. Marks you made are kept. */
+const needsClub = (s) => !s.shaft || (s.shaft.by !== 'you' && (!s.shaft.both || (s.shaft.none && !s.shaft.timed && s.view !== 'face')));
 /** Saves where the club was seen on a swing, moves the takeaway to where the shaft is level, and works out the numbers again. */
 function applyClub(s, track, shaft, thumb) {
   s.shaft = shaft;
@@ -1768,7 +1769,7 @@ function applyClub(s, track, shaft, thumb) {
 /** Looks for the club in a saved swing's video. Resolves to [shaft, still] or null. */
 async function lookForClub(s, track, blob, live) {
   const c = await M.openClip(blob);
-  try { const f = await M.findClub(c.video, track, s.pos, { view: s.view, hand: s.hand, heightIn: s.heightIn, stopped: () => !live() }); return f && [f, f.to ? await M.still(c.video, track[f.i].t) : null]; } finally { c.close(); }
+  try { const f = await M.findClub(c.video, track, s.pos, { view: s.view, hand: s.hand, heightIn: s.heightIn, stopped: () => !live(), slow: s.timing?.slow || 1, club: s.club || 'iron' }); return f && [f, Number.isFinite(f.i) ? await M.still(c.video, track[f.i].t) : null]; } finally { c.close(); }
 }
 const warmSwitch = (on, about) => `<button class="setrow switch" role="switch" id="warmup" aria-checked="${on}"><span>Warm-up<small>${about}</small></span><i></i></button>`;
 function wireWarm(ids) {
@@ -1838,43 +1839,6 @@ async function drawFaults(s, live) {
 
 const current = (b, on) => (on ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current'));
 const strip = (s, now) => `<div class="strip">${E.POSITIONS.map((p) => `<button data-pos="${p}" ${p === now ? 'aria-current="true"' : ''}><span class="pic">${pic(s, p)}${mark(s.statuses[p])}</span>${E.POSITION_NAMES[p]}</button>`).join('')}</div>`;
-/**
- * A model swing's hands (the 3D golfer in body.js), scaled to your leg length and started from your hands at
- * address. Frames are matched to the model by swing position, so at Top it shows the model's hands at the top.
- */
-function modelFor(s, track) {
-  const L = E.legLength(track), R = E.roles(s.hand), A = track[s.pos.address]?.p;
-  if (!L || !A) return null;
-  // Starts from your hands at address. Sideways it's scaled by your leg length; up and down by the drop from
-  // your trail shoulder to your hands at address, so how high it goes is judged against your own posture.
-  const g0 = golferAt(0), m0 = project(g0.wrL, s.view, s.hand), ms = project(g0.shT, s.view, s.hand);
-  const k = L / 0.874, mine = E.bestOf(A[R.LWr], A[R.TWr]), drop = mine[1] - A[R.TSh][1];
-  const ky = E.clamp(drop / (m0[1] - ms[1]), 0.6 * k, 1.8 * k);
-  const at = (t) => { const m = project(golferAt(t).wrL, s.view, s.hand); return [mine[0] + k * (m[0] - m0[0]), mine[1] + ky * (m[1] - m0[1])]; };
-  const span = (a, b) => Array.from({ length: 25 }, (_, n) => at(a + ((b - a) * n) / 24));
-  const order = E.POSITIONS.filter((p) => Number.isFinite(s.pos[p]));
-  const timeOf = (f) => {
-    if (f <= s.pos[order[0]]) return 0;
-    for (let n = 1; n < order.length; n++) {
-      const a = s.pos[order[n - 1]], b = s.pos[order[n]];
-      if (f <= b) { const ta = TRUE_TIMES[order[n - 1]], tb = TRUE_TIMES[order[n]]; return b > a ? ta + ((tb - ta) * (f - a)) / (b - a) : tb; }
-    }
-    return TRUE_TIMES.finish;
-  };
-  return { back: span(0, TRUE_TIMES.top), down: span(TRUE_TIMES.top, TRUE_TIMES.impact), at, timeOf };
-}
-/** The textbook club at a frame, held by the model's hands. */
-function guideFor(s, track, i, model) {
-  const guide = E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club });
-  // The textbook club is held by the model's hands, not yours: it shows the whole ideal position.
-  if (guide?.club && model) {
-    const t = model.timeOf(i), at = model.at(t), dx = at[0] - guide.club.from[0], dy = at[1] - guide.club.from[1];
-    // At address and impact the clubhead belongs on the ball, wherever the model's hands are.
-    const onBall = ['address', 'impact'].includes(guide.position) && guide.ball;
-    if (t <= TRUE_TIMES.follow) guide.club = { ...guide.club, from: at, to: onBall ? guide.ball : [guide.club.to[0] + dx, guide.club.to[1] + dy] };
-  }
-  return guide;
-}
 /** The pro to hold a swing up against: same angle, and the same club and hand when there's a choice. Newest first. */
 function proFor(every, s) {
   const mine = every.filter((q) => q.tour && q.view === s.view && q.id !== s.id), fit = (q) => (q.hand === s.hand) * 2 + ((q.club || 'iron') === (s.club || 'iron'));

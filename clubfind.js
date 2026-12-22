@@ -27,9 +27,9 @@ const middle = (xs) => { xs.sort((a, b) => a - b); return xs[xs.length >> 1]; };
  * the ball is to the left.
  * Returns one entry per frame: null, or { side, angle, length, cover, from, to }: side 1 for inside (away from the ball) and
  * -1 for outside, angle in degrees from level (positive: the head is above the hands), length in inches, and both ends in
- * crop pixels. The tracked hands can be several inches off, so the line may start a little way out from them.
+ * crop pixels. wide: look at steep angles too, for timing the takeaway. The tracked hands can be several inches off, so the line may start a little way out from them.
  */
-export function findShafts(frames, { perIn = VIEWPORT.perIn, away = -1, sides = [1, -1] } = {}) {
+export function findShafts(frames, { perIn = VIEWPORT.perIn, away = -1, sides = [1, -1], wide = false } = {}) {
   const { width: W, height: H } = frames[0].img, gray = frames.map((f) => grayOf(f.img)), still = new Float32Array(W * H), v = [];
   for (let i = 0; i < still.length; i++) { for (let k = 0; k < gray.length; k++) v[k] = gray[k][i]; v.length = gray.length; still[i] = middle(v); }
   const at = (g, x, y) => { // smooth read between pixels
@@ -45,14 +45,14 @@ export function findShafts(frames, { perIn = VIEWPORT.perIn, away = -1, sides = 
     const p = c - a, q = c - b;
     return p * q > 0 ? Math.min(Math.abs(p), Math.abs(q)) : 0;
   };
-  const step = 0.3, from = 5;
+  const step = 0.3, from = wide ? 4 : 5, steep = wide ? 78 : 36, turn = wide ? 1.5 : 1, offs = wide ? [-4.5, 4.5, 0.3] : [-1.5, 6, 0.2];
   return frames.map((f, k) => {
     const g = gray[k], [hx, hy] = f.hands;
     let best = null;
-    for (const side1 of sides) for (let a = -36; a <= 36; a += 1) {
+    for (const side1 of sides) for (let a = -steep; a <= steep; a += turn) {
       const dx = side1 * away * Math.cos(rad(a)), dy = -Math.sin(rad(a)), nx = -dy, ny = dx;
-      for (let off = -1.5; off <= 6; off += 0.2) { // the grip sits a few inches below the wrists
-        const x0 = hx, y0 = hy + off * perIn;
+      for (let off = offs[0]; off <= offs[1]; off += offs[2]) { // the grip sits a few inches from the wrists: below them near level
+        const x0 = hx + (wide ? nx * off * perIn : 0), y0 = hy + (wide ? ny : 1) * off * perIn;
         let hit = 0, miss = 0, sum = 0, last = 0, first = 0;
         for (let r = from; r <= (first ? first + 32 : 13); r += step) {
           const x = x0 + dx * r * perIn, y = y0 + dy * r * perIn;
@@ -97,4 +97,45 @@ export const insideAngle = (inches, club = 'iron') => deg(Math.asin(Math.max(-1,
 export function clock(angle) {
   const half = Math.round((3 + angle / 30) * 2) / 2, h = Math.floor(half);
   return `${h || 12}:${half > h ? '30' : '00'}`;
+}
+
+/**
+ * When the shaft was level, for a club that's on line. Then it points at the camera and can't be seen at that moment, but
+ * it shows on the way down to it and on the way up from it, and how far the clubhead is above or below the hands is
+ * something a camera behind you sees true. That gives the shaft's real slope in each frame it shows, and the slope passes
+ * zero at P2. found: from findShafts with `wide`. times: when each frame is, in seconds of real time.
+ * Returns the time, or null when there isn't a clean enough run to tell.
+ */
+export function levelTime(found, times, club = 'iron') {
+  const slope = found.map((s) => s && deg(Math.asin(Math.max(-1, Math.min(1, (s.length * Math.sin(rad(s.angle))) / (REACH[club] || REACH.iron))))));
+  // The longest run of frames where the club keeps rising at a believable speed. Creases and edges don't turn like that.
+  const n = found.length, best = Array(n).fill(null); let top = null;
+  for (let i = 0; i < n; i++) {
+    if (slope[i] === null) continue;
+    best[i] = { len: 1, prev: -1 };
+    for (let j = i - 1; j >= 0; j--) {
+      if (!best[j]) continue;
+      const rate = (slope[i] - slope[j]) / (times[i] - times[j]);
+      if (rate > 90 && rate < 900 && best[j].len + 1 > best[i].len) best[i] = { len: best[j].len + 1, prev: j };
+    }
+    if (!top || best[i].len > best[top].len) top = i;
+  }
+  const run = []; for (let i = top; i !== null && i >= 0; i = best[i].prev) run.unshift(i);
+  if (run.length < 4 || slope[run[run.length - 1]] - slope[run[0]] < 20) return null;
+  // Most of what was seen along the way has to belong to it, or it's a path picked through noise. Near level the club can
+  // hardly be seen and creases get picked up instead, so those frames don't count against it.
+  let fits = 0, all = 0;
+  for (let n = 1; n < run.length; n++) for (let i = run[n - 1] + 1; i <= run[n]; i++) {
+    if (slope[i] === null) continue;
+    const a = run[n - 1], b = run[n], want = slope[a] + ((slope[b] - slope[a]) * (times[i] - times[a])) / (times[b] - times[a]);
+    if (i < b && Math.abs(want) < 22) continue;
+    all++; if (Math.abs(slope[i] - want) < 8) fits++;
+  }
+  if (fits < all * 0.75) return null;
+  const after = run.find((i) => slope[i] >= 0), before = [...run].reverse().find((i) => slope[i] < 0);
+  if (after !== undefined && before !== undefined && times[after] - times[before] < 0.3) return times[before] + ((times[after] - times[before]) * -slope[before]) / (slope[after] - slope[before]);
+  // Seen on one side only: carry its speed on to level, if that isn't far.
+  const near = after !== undefined ? run.slice(0, 4) : run.slice(-4), a = near[0], b = near[near.length - 1], rate = (slope[b] - slope[a]) / (times[b] - times[a]);
+  const from = after !== undefined ? a : b, t = times[from] - slope[from] / rate;
+  return Math.abs(t - times[from]) < 0.12 ? t : null;
 }

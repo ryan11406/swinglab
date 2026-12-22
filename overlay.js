@@ -15,6 +15,8 @@ export function drawOverlay(ctx, o) {
   const P = (k, f = frame) => f.p[R[k]];
   const hip = (f = frame) => mid(P('LHip', f), P('THip', f)), chest = (f = frame) => mid(P('LSh', f), P('TSh', f));
   const head = (f = frame) => mid(P('LEar', f), P('TEar', f)), hands = (f = frame) => bestOf(P('LWr', f), P('TWr', f));
+  // The wrists are what's tracked and measured. For showing a path beside the model's, carry on along the forearm to the grip.
+  const grip = (f = frame) => bestOf(...['L', 'T'].map((k) => { const w = P(k + 'Wr', f), e = P(k + 'El', f); return [w[0] + (w[0] - e[0]) * 0.3, w[1] + (w[1] - e[1]) * 0.3, Math.min(w[2], e[2] + 0.2)]; }));
   ctx.lineCap = ctx.lineJoin = 'round';
   const line = (pts, color, w = 1, dash = [], alpha = 1) => {
     ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = w * u * 1.4; ctx.setLineDash(dash.map((d) => d * u));
@@ -86,7 +88,7 @@ export function drawOverlay(ctx, o) {
     // Down the line: your hands' path, always. Teal dashed going back, teal solid coming down.
     // A selected path check redraws it below in its result color.
     if (view !== 'face' && o.track && o.pos && !o.pathShown && !(o.focus && ['plane', 'hand-path'].includes(o.focus.draw))) {
-      const way = (a, b) => o.track.slice(a, b + 1).map((f) => hands(f));
+      const way = (a, b) => o.track.slice(a, b + 1).map((f) => grip(f));
       line(way(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.path, 1.6, [4, 4], 0.9);
       if (o.index > o.pos.top) strong(way(o.pos.top, Math.min(o.index, o.pos.impact)), COLOR.path, 2.4);
     }
@@ -99,14 +101,14 @@ export function drawOverlay(ctx, o) {
     const h = head(); ctx.strokeStyle = COLOR.chalk; ctx.lineWidth = 2.2 * u; ctx.beginPath(); ctx.arc(h[0], h[1], Math.hypot(chest()[0] - h[0], chest()[1] - h[1]) * 0.42, 0, 7); ctx.stroke();
   }
   if (o.angles) {
-    const at = (a, b, c, side) => {
+    const at = (a, b, c, side, name) => {
       const q = [P(a), P(b), P(c)];
       if (Math.min(...q.map((k) => k[2])) < 0.3) return;
-      label(`${Math.round(jointAngle(...q))}°`, q[1][0] + (side > 0 ? 9 * u : -44 * u), q[1][1], COLOR.sky);
+      label(`${name} ${Math.round(jointAngle(...q))}°`, q[1][0] + (side > 0 ? 9 * u : -76 * u), q[1][1], COLOR.sky);
     };
-    at('LSh', 'LEl', 'LWr', view === 'face' ? s : s); at('THip', 'TKn', 'TAn', -s);
+    at('LSh', 'LEl', 'LWr', s, 'Elbow'); at('THip', 'TKn', 'TAn', -s, 'Knee');
     const lean = (Math.atan2(s * (view === 'face' ? hip()[0] - chest()[0] : chest()[0] - hip()[0]), hip()[1] - chest()[1]) * 180) / Math.PI;
-    const m = mid(hip(), chest()); label(`${Math.round(lean)}°`, m[0] + 9 * u, m[1], COLOR.chalk);
+    const m = mid(hip(), chest()); label(`Spine ${Math.round(lean)}°`, m[0] + 9 * u, m[1], COLOR.chalk);
   }
 
   // The check being looked at, in its status color.
@@ -182,9 +184,9 @@ export function drawOverlay(ctx, o) {
     strong([a, b], c, 2.6); ring(b, c);
   }
   if (d === 'hand-path' && o.track) {
-    const path = (a, b) => o.track.slice(a, b + 1).map((f) => hands(f));
+    const path = (a, b) => o.track.slice(a, b + 1).map((f) => grip(f));
     line(path(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.path, 1.6, [4, 4], 0.9);
     if (o.index > o.pos.top) strong(path(o.pos.top, Math.min(o.index, o.pos.impact)), c, 2.6);
-    ring(hands(), c);
+    ring(grip(), c);
   }
 }

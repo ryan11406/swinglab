@@ -3,11 +3,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { simulate } from './sim.js';
 import { golferAt, TRUE_TIMES } from '../body.js';
+import { modelFor, levelMoment } from '../model.js';
 import * as E from '../engine.js';
 import * as T from '../trends.js';
 import { CHECKS, checkById, formatValue, formatRange } from '../checks.js';
 import { spokenCall, drillResult, drillStep, framing, phoneTilt, FramingHelp, TOPICS, muted } from '../coach.js';
-import { findShafts, shaftAtP2, insideAngle, clock } from '../clubfind.js';
+import { findShafts, shaftAtP2, levelTime, insideAngle, clock } from '../clubfind.js';
 import { swingNarrative } from '../story.js';
 import { backupDue } from '../store.js';
 
@@ -92,6 +93,32 @@ test('a club well outside is found too, even when the tracked hands are several 
 });
 test('on line, nearly on line or no club: nothing is claimed', () => {
   for (const inside of [0, 4, 9]) for (let k = 0; k < 4; k++) assert.equal(shaftAtP2(findShafts(drawn({ inside }))), null, `${inside}°`);
+});
+// On line, the shaft only shows on the way down to level and on the way up from it, always short side to side.
+const online = ({ away = -1, late = 0, blind = 15, club = true } = {}) => {
+  const W = 574, H = 476, per = 7, hands = [266, 238], ups = [...Array(16).keys()].map((k) => -52 + 7.5 * (k + late));
+  const frames = ups.map((up) => {
+    const data = new Uint8ClampedArray(W * H * 4), v = 32 * per * Math.sin((up * Math.PI) / 180), side = up < 0 ? -away * Math.abs(v) * 0.75 : away * Math.abs(v) * 0.72, tip = [hands[0] + side, hands[1] - v];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let c = [96, 140, 80]; if (Math.abs(x - (hands[0] + away * 90)) < 45) c = [120, 122, 124];
+      if (club && Math.abs(up) > blind) { const dx = tip[0] - hands[0], dy = tip[1] - hands[1], k = Math.max(0, Math.min(1, ((x - hands[0]) * dx + (y - hands[1]) * dy) / (dx * dx + dy * dy))); if (Math.hypot(x - hands[0] - k * dx, y - hands[1] - k * dy) < 1.8) c = [50, 50, 55]; }
+      const n = (rnd() - 0.5) * 10, i = (y * W + x) * 4; data[i] = c[0] + n; data[i + 1] = c[1] + n; data[i + 2] = c[2] + n; data[i + 3] = 255;
+    }
+    return { img: { data, width: W, height: H }, hands };
+  });
+  return { frames, times: ups.map((_, k) => k / 60), level: (52 / 7.5 - late) / 60 };
+};
+test('an on-line club is timed from the frames either side of level, for both hands', () => {
+  for (const away of [-1, 1]) for (const late of [0, 0.5]) {
+    const { frames, times, level } = online({ away, late }), t = levelTime(findShafts(frames, { away, wide: true }), times);
+    assert.ok(t !== null && Math.abs(t - level) < 1.2 / 60, `${t} against ${level}`);
+    assert.equal(shaftAtP2(findShafts(frames, { away })), null, 'and it isn’t called inside or outside');
+  }
+});
+test('with no club to see, the takeaway isn’t timed', () => {
+  const { frames, times } = online(); assert.equal(levelTime(findShafts(frames, { wide: true }), times.map((q) => q / 4)), null, 'a club can’t turn that fast');
+  for (let k = 0; k < 3; k++) { const { frames, times } = online({ club: false }); assert.equal(levelTime(findShafts(frames, { wide: true }), times), null); }
+  assert.equal(levelTime([null, null, null, null, null], [0, 1, 2, 3, 4]), null);
 });
 test('one stray line in a single frame isn’t a club', () => {
   for (const inside of [34, -50]) { const f = drawn({ inside: 0 }), one = drawn({ inside }); f[4] = one[4]; assert.equal(shaftAtP2(findShafts(f)), null); }
@@ -184,4 +211,19 @@ test('the backup reminder waits for enough new swings', () => {
   const day = 864e5, now = 100 * day, made = (n, age) => Array.from({ length: n }, () => ({ date: now - age * day }));
   assert.equal(backupDue(made(9, 1), 0, now), 0); assert.equal(backupDue(made(12, 1), 0, now), 12);
   assert.equal(backupDue(made(12, 1), now - 3 * day, now), 0, 'backed up three days ago'); assert.equal(backupDue(made(31, 1), now - 3 * day, now), 31);
+});
+
+// ───────────── the model on your picture ─────────────
+test('the model’s circle sits where a textbook swing’s own hands are, even when the frame is late', () => {
+  for (const fps of [30, 60, 240]) for (const scale of [0.2, 0.42]) for (let shift = 0; shift < 0.03; shift += 0.011) {
+    const { frames, width } = simulate({ view: 'dtl', fps, scale, lead: 1.2 + shift, dist: 60 }), r = E.analyze(frames, { view: 'dtl', hand: 'right', heightIn: 70, width, srcFps: fps, luma: 120 }), R = E.roles('right');
+    const s = { ...r, view: 'dtl', hand: 'right', heightIn: 70 }, m = modelFor(s, r.track), inch = (0.491 * 70) / E.legLength(r.track);
+    for (const p of ['backswing', 'downswing']) { const i = r.pos[p], w = m.wristAt(m.timeOf(i)), q = r.track[i].p[R.LWr], off = Math.hypot(w[0] - q[0], w[1] - q[1]) * inch; assert.ok(off < 2, `${p} at ${fps} fps: ${off.toFixed(1)} in`); }
+  }
+});
+test('with the lead arm level, the model’s wrists are at your own lead shoulder’s height, and its hands just past them', () => {
+  const { frames, width } = simulate({ view: 'dtl', fps: 60, change: { bend: () => -8 } }), r = E.analyze(frames, { view: 'dtl', hand: 'right', heightIn: 70, width, srcFps: 60, luma: 120 });
+  const m = modelFor({ ...r, view: 'dtl', hand: 'right', heightIn: 70 }, r.track), k = levelMoment(r.track, 'right', r.pos.backswing), inch = (0.491 * 70) / E.legLength(r.track), w = m.wristAt(TRUE_TIMES.backswing), h = m.at(TRUE_TIMES.backswing);
+  assert.ok(Math.abs(w[1] - k.y) * inch < 0.3); const up = (w[1] - h[1]) * inch, past = Math.hypot(w[0] - h[0], w[1] - h[1]) * inch; assert.ok(up > 1.5 && past < 4, `${up} ${past}`);
+  assert.equal(levelMoment(r.track, 'right', r.pos.address), null);
 });

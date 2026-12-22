@@ -1,7 +1,7 @@
 // Reading frames out of a video, and recording from the camera.
 import { startPose, restartPose, detect } from './pose.js';
 import { analyze, atShaft, measure, makeContext, findSwings, clamp, median, POSITIONS } from './engine.js';
-import { findShafts, shaftAtP2, VIEWPORT } from './clubfind.js';
+import { findShafts, shaftAtP2, levelTime, VIEWPORT } from './clubfind.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const once = (el, ev, ms = 8000) => new Promise((ok, no) => {
@@ -246,11 +246,11 @@ export async function analyzeClip(blob, { view, hand, heightIn, range, scan, sti
     for (const name of POSITIONS) thumbs[name] = await still(v, r.track[r.pos[name]].t);
     if (r.ok) {
       step(0.98, 'Looking for the club');
-      const shaft = await findClub(v, r.track, r.pos, { view, hand, heightIn, stopped }).catch(() => null); stop();
+      const shaft = await findClub(v, r.track, r.pos, { view, hand, heightIn, stopped, slow: r.timing?.slow || 1, club: opts.club }).catch(() => null); stop();
       if (shaft) {
         const pos = atShaft(r.pos, shaft, r.track.length);
         Object.assign(r, { shaft, pos }, measure(r.track, pos, { ...opts, realFps: r.realFps, quality: r.problems, timing: r.timing, shaft }));
-        if (shaft.to) thumbs.takeaway = await still(v, r.track[pos.takeaway].t);
+        if (Number.isFinite(shaft.i)) thumbs.takeaway = await still(v, r.track[pos.takeaway].t);
       }
     }
     step(1, 'Done');
@@ -262,11 +262,11 @@ export async function analyzeClip(blob, { view, hand, heightIn, range, scan, sti
  * Looks for the club around P2, the moment the shaft is level going back. Face-on it points straight away from the target
  * there. Down the line it only shows when it's inside or outside. Returns { i, from, to, inches } in picture heights and
  * inches (positive inside, negative outside), with i
- * the frame it was seen in, { none: true } if it looked and nothing was clearly inside or outside, or null when you're too small in
+ * the frame it was seen in. { none: true } if it looked and nothing was clearly inside or outside, with i the frame the shaft was level when that could be worked out. Null when you're too small in
  * the picture to look.
  */
-export async function findClub(v, track, pos, { view = 'dtl', hand = 'right', heightIn = 70, stopped = () => false } = {}) {
-  const c = makeContext(track, pos, { view, hand, heightIn }), V = VIEWPORT, away = -c.sign, H = v.videoHeight, pxIn = H / c.inch;
+export async function findClub(v, track, pos, { view = 'dtl', hand = 'right', heightIn = 70, stopped = () => false, slow = 1, club = 'iron' } = {}) {
+  const c = makeContext(track, pos, { view, hand, heightIn }), V = { ...VIEWPORT, up: 34, down: 34 }, away = -c.sign, H = v.videoHeight, pxIn = H / c.inch;
   if (pxIn < 4.5) return null;
   // From just after the start to most of the way up to lead-arm-level, wherever the shaft passes level.
   const a = Math.round(pos.address + (pos.backswing - pos.address) * 0.12), b = Math.round(pos.address + (pos.backswing - pos.address) * 0.85), ks = [];
@@ -283,9 +283,16 @@ export async function findClub(v, track, pos, { view = 'dtl', hand = 'right', he
     g.setTransform(k, 0, 0, k, -x0 * k, -y0 * k); g.drawImage(v, 0, 0);
     const h = c.hands(i); frames.push({ img: g.getImageData(0, 0, cv.width, cv.height), hands: [(h[0] * H - x0) * k, (h[1] * H - y0) * k] });
   }
-  const p = shaftAtP2(findShafts(frames, { away, sides: view === 'face' ? [1] : [1, -1] })); if (!p) return { none: true, both: true };
+  const p = shaftAtP2(findShafts(frames, { away, sides: view === 'face' ? [1] : [1, -1] }));
+  if (!p) {
+    // Nothing clearly inside or outside. An on-line club can still be timed, from the frames either side of level.
+    const t = view === 'face' ? null : levelTime(findShafts(frames, { away, wide: true }), ks.map((q) => track[q].t / slow), club), none = { none: true, both: true, timed: true };
+    if (t === null) return none;
+    let i = ks[0]; for (let q = a; q <= b; q++) if (Math.abs(track[q].t / slow - t) < Math.abs(track[i].t / slow - t)) i = q;
+    return { ...none, i };
+  }
   const back = ([x, y]) => [(x / k + x0) / H, (y / k + y0) / H], i = ks[p.k];
-  return { i, both: true, from: back(p.from), to: back(p.to), inches: p.side * p.length * Math.cos((p.angle * Math.PI) / 180) };
+  return { i, both: true, timed: true, from: back(p.from), to: back(p.to), inches: p.side * p.length * Math.cos((p.angle * Math.PI) / 180) };
 }
 
 /** A small picture of one moment. */
