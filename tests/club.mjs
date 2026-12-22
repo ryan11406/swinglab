@@ -8,7 +8,7 @@ import * as E from '../engine.js';
 import * as T from '../trends.js';
 import { CHECKS, checkById, formatValue, formatRange } from '../checks.js';
 import { spokenCall, drillResult, drillStep, framing, phoneTilt, FramingHelp, TOPICS, muted } from '../coach.js';
-import { findShafts, shaftAtP2, levelTime, insideAngle, clock } from '../clubfind.js';
+import { findShafts, shaftAtP2, levelTime, spotBall, insideAngle, clock } from '../clubfind.js';
 import { swingNarrative } from '../story.js';
 import { backupDue } from '../store.js';
 
@@ -226,4 +226,33 @@ test('with the lead arm level, the model’s wrists are at your own lead shoulde
   const m = modelFor({ ...r, view: 'dtl', hand: 'right', heightIn: 70 }, r.track), k = levelMoment(r.track, 'right', r.pos.backswing), inch = (0.491 * 70) / E.legLength(r.track), w = m.wristAt(TRUE_TIMES.backswing), h = m.at(TRUE_TIMES.backswing);
   assert.ok(Math.abs(w[1] - k.y) * inch < 0.3); const up = (w[1] - h[1]) * inch, past = Math.hypot(w[0] - h[0], w[1] - h[1]) * inch; assert.ok(up > 1.5 && past < 4, `${up} ${past}`);
   assert.equal(levelMoment(r.track, 'right', r.pos.address), null);
+});
+
+// ───────────── the ball ─────────────
+test('the ball at setup is found by going missing, and nothing else is taken for it', () => {
+  const W = 240, H = 180, per = 6, make = ({ ball = null, others = [], shade = 0, mark = null }) => Array.from({ length: 5 }, () => {
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let c = [70, 95, 60]; if (Math.abs(x - 60 - y * 0.3) < 2) c = [150, 120, 100]; if (y > 150) c = [120, 120, 120];
+      for (const b of [ball, ...others]) if (b && Math.hypot(x - b[0], y - b[1]) < 0.84 * per) c = [225, 225, 90];
+      if (mark && Math.abs(x - mark[0]) < 16 && Math.abs(y - mark[1]) < 4) c = [60, 50, 35];
+      if (shade && x < 120) c = c.map((q) => q * (1 - shade));
+      const n = (rnd() - 0.5) * 10, i = (y * W + x) * 4; for (let k = 0; k < 3; k++) data[i + k] = c[k] + n; data[i + 3] = 255;
+    }
+    return { data, width: W, height: H };
+  });
+  const others = [[200, 60], [208, 66]], at = [140, 90], near = (q) => q && Math.hypot(q[0] - at[0], q[1] - at[1]) < per * 0.5;
+  assert.ok(near(spotBall(make({ ball: at, others }), make({ others }), per)));
+  assert.ok(near(spotBall(make({ ball: at, others }), make({ others, shade: 0.4, mark: [150, 92] }), per)), 'with a shadow moving over and a divot after');
+  assert.equal(spotBall(make({ others }), make({ others }), per), null, 'a practice swing');
+  assert.equal(spotBall(make({ ball: at, others }), make({ ball: at, others }), per), null, 'a ball that was never hit');
+  assert.equal(spotBall(make({ others }), make({ others, shade: 0.5 }), per), null, 'only a shadow');
+});
+test('the slot is a normal width whatever the setup, and the club sits flat behind the ball', () => {
+  for (const hand of ['right', 'left']) for (const [dx, dy] of [[0, 0], [5, 0], [-6, 0], [0, -4]]) {
+    const { frames, width } = simulate({ view: 'dtl', hand, fps: 60 }), r = E.analyze(frames, { view: 'dtl', hand, heightIn: 70, width, srcFps: 60, luma: 120 }), s = hand === 'left' ? -1 : 1, inch = (0.491 * 70) / E.legLength(r.track);
+    const base = E.clubGuide({ track: r.track, pos: r.pos, view: 'dtl', hand, heightIn: 70, index: r.pos.impact }), ball = [base.ball[0] + (s * dx) / inch, base.ball[1] + dy / inch], g = E.clubGuide({ track: r.track, pos: r.pos, view: 'dtl', hand, heightIn: 70, index: r.pos.impact, ball });
+    const rise = (q) => (Math.atan2(ball[1] - q[1], s * (ball[0] - q[0])) * 180) / Math.PI, wide = rise(g.zone[2]) - rise(g.zone[1]);
+    assert.ok(wide > 8.9 && wide < 12.1, `${wide}`); assert.deepEqual(g.ball, ball); assert.deepEqual(g.club.toe, [s, 0]); assert.ok(s * (ball[0] - g.club.to[0]) * inch < 2);
+  }
 });

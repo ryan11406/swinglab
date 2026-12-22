@@ -12,7 +12,7 @@ import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
 import { spokenCall, SetupWatcher, TOPICS, drillResult, drillStep, framing, phoneTilt, FramingHelp } from './coach.js';
 
-const VERSION = '1.34';
+const VERSION = '1.35';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -906,9 +906,9 @@ const SCREENS = {
     if (needsClub(s)) (async () => {
       const [track, blob] = await Promise.all([S.getTrack(id), S.videoFor(s)]); if (!track || !blob || !live()) return;
       const got = await lookForClub(s, track, blob, live); if (!got || !live()) return;
-      const [shaft, thumb] = got, now = await S.getSwing(id); if (!now || !needsClub(now)) return;
-      applyClub(now, track, shaft, thumb);
-      await S.saveSwing(now, null, null); if (live() && Number.isFinite(shaft.i)) go('results', { id, fresh }, { keep: false, y: scrollY });
+      const [shaft, thumb, ball] = got, now = await S.getSwing(id); if (!now || !needsClub(now)) return;
+      if (ball !== undefined) now.ball = ball; if (shaft) applyClub(now, track, shaft, thumb);
+      await S.saveSwing(now, null, null); if (live() && Number.isFinite(shaft?.i)) go('results', { id, fresh }, { keep: false, y: scrollY });
     })().catch(() => {});
     const del = $('#del'); let sure = false;
     del.addEventListener('click', async () => { if (!sure) { sure = true; del.textContent = 'Delete?'; setTimeout(() => { sure = false; if (del.isConnected) del.innerHTML = icon('trash'); }, 3000); return; } await S.deleteSwing(id); toast('Swing deleted'); go(s.batch ? 'session' : 'home', s.batch ? { batch: s.batch } : {}, { keep: false }); });
@@ -1008,7 +1008,7 @@ const SCREENS = {
       // The key lists only what's drawn on this frame.
       const keys = [], back = i > s.pos.address + 1, down = i > s.pos.top;
       if (guide?.club) keys.push(`<b style="color:#c49bff">Purple club</b>: a textbook ${s.club === 'driver' ? 'driver' : 'mid iron'}, held by the model’s hands (the dashed purple ring), grip at the ring and clubhead at the far end.${guide.note ? ` ${E.POSITION_NAMES[guide.position]}: ${guide.note}.` : ''} SwingLab can’t see your real club.`);
-      if (guide?.zone) keys.push(`<b style="color:#8cc8ff">Blue wedge</b>: the plane zone, between your setup shaft line and the line from the ball through your trail shoulder.${guide.ball ? ' Purple dot: the estimated ball.' : ''}`);
+      if (guide?.zone) keys.push(`<b style="color:#8cc8ff">Blue wedge</b>: the plane zone, also called the slot. The top edge runs from the ball through your trail shoulder. The bottom edge follows your shaft line at setup, kept 9° to 12° below the top.${guide.ball ? ` Purple dot: ${guide.seen ? 'the ball' : 'about where the ball is'}.` : ''}`);
       if ((layers.club || (path && i > s.pos.backswing)) && model) { const t = model.timeOf(i); if (t > 0.02 && t <= TRUE_TIMES.follow) keys.push(`<b style="color:#c49bff">Purple band</b>: a model swing’s hand path, started from your hands at address and scaled to your size and posture. <b style="color:#c49bff">Dashed purple ring</b>: where the model’s hands are at this point${t > TRUE_TIMES.top ? '' : ' in the backswing'}. Compare it with where your hands are.`); }
       const pathOn = path || (layers.lines && s.view !== 'face');
       if (pathOn && back) keys.push(`<b style="color:#5fe3d2">Teal dashed curve</b>: your hands’ path going back.${down ? ` <b${path ? ` class="t-${stOf(pathPick.r)}"` : ' style="color:#5fe3d2"'}>Solid line</b>: your hands coming down. Down outside the dashed path is over the top; under it is from the inside.` : ''}`);
@@ -1095,8 +1095,8 @@ const SCREENS = {
       (row || $('#checks')).append(link);
       link.addEventListener('click', () => { stop(); marking = true; if (!s.shaft?.to) frame(s.pos.takeaway); clubBox(); $('.stage').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
     }
-    async function setShaft(shaft, thumb) {
-      const was = s.pos.takeaway; applyClub(s, track, shaft, thumb);
+    async function setShaft(shaft, thumb, ball) {
+      const was = s.pos.takeaway; if (ball !== undefined) s.ball = ball; if (shaft) applyClub(s, track, shaft, thumb);
       try { await S.saveSwing(s, null, null); } catch { toast('That didn’t save. Try again.'); }
       if (!live()) return;
       refreshStrip(); ticks(); if (pos === 'takeaway' && i === was && s.pos.takeaway !== was) frame(s.pos.takeaway); if (pos === 'takeaway') enter(pos); paint();
@@ -1232,8 +1232,8 @@ const SCREENS = {
     const boxes = $$('.pair .box');
     [A, B].forEach((q, n) => { q.box = boxes[n]; q.canvas = $('canvas', boxes[n]); q.img = $('img', boxes[n]); q.model = q.track && modelFor(q.s, q.track); });
     // Both golfers are cropped to the same size, with their feet in the same place, however each was filmed.
-    const fit = E.matchFrames([A, B].map(({ s, track }) => ({ track, pos: s.pos, box: E.swingBox(track, s.pos, s.width) })));
-    $('.pair').style.setProperty('--shape', fit.shape);
+    let fit; const line = () => { fit = E.matchFrames([A, B].map(({ s, track }) => ({ track, pos: s.pos, box: E.swingBox(track, s.pos, s.width), ball: s.ball || null }))); $('.pair').style.setProperty('--shape', fit.shape); };
+    line();
     const place = (q, n) => {
       const w = q.box.clientWidth, h = q.box.clientHeight, f = fit.views[n]; q.k = h / f.h; // screen pixels to one picture height
       for (const el of [q.img, q.clip?.video]) if (el) el.style.cssText = `width:${q.k * q.s.width}px;height:${q.k}px;left:${-f.x * q.k}px;top:${-f.y * q.k}px`;
@@ -1260,7 +1260,7 @@ const SCREENS = {
     };
     const keys = () => {
       $$('[data-layer]').forEach((b) => b.setAttribute('aria-pressed', layers[b.dataset.layer]));
-      $('#ckey').innerHTML = [layers.lines && `<b style="color:${COLOR.hipline}">Pink</b>: hips at address. <b>White</b>: spine${A.s.view === 'dtl' ? `. <b style="color:${COLOR.path}">Teal</b>: hand path` : ''}.`, layers.club && `<b style="color:${COLOR.club}">Purple</b>: the model’s hands and club, sized to each golfer.${A.s.view === 'dtl' ? ` <b style="color:${COLOR.sky}">Blue wedge</b>: the swing plane zone, from the ball up the shaft line at setup and up through the trail shoulder.` : ''}`].filter(Boolean).join(' ');
+      $('#ckey').innerHTML = [layers.lines && `<b style="color:${COLOR.hipline}">Pink</b>: hips at address. <b>White</b>: spine${A.s.view === 'dtl' ? `. <b style="color:${COLOR.path}">Teal</b>: hand path` : ''}.`, layers.club && `<b style="color:${COLOR.club}">Purple</b>: the model’s hands and club, sized to each golfer.${A.s.view === 'dtl' ? ` <b style="color:${COLOR.sky}">Blue wedge</b>: the slot. Its top edge runs from the ball through the trail shoulder.` : ''}`].filter(Boolean).join(' ');
     };
     $$('[data-layer]').forEach((b) => b.addEventListener('click', () => { layers[b.dataset.layer] = !layers[b.dataset.layer]; S.settings.write({ layers3: layers }); keys(); draw(); }));
     keys();
@@ -1289,6 +1289,13 @@ const SCREENS = {
     leave = () => { halt(); ro.disconnect(); A.clip?.close(); B.clip?.close(); };
     set(Math.max(0, E.POSITIONS.indexOf(position)));
     for (const q of [A, B]) if (q.blob) try { const c = await M.openClip(q.blob); if (!live()) return c.close(); await M.seek(c.video, q.track[spot(q, g)].t); if (!live()) return c.close(); q.clip = c; c.video.classList.remove('offstage'); q.canvas.before(c.video); draw(); } catch { /* the skeleton still shows */ }
+    // The club or the ball hasn't been looked for in one of these yet: look now, then line them up again.
+    for (const q of [A, B]) if (q.blob && live() && needsClub(q.s)) try {
+      const got = await lookForClub(q.s, q.track, q.blob, live); if (!live()) return; if (!got) continue;
+      const [shaft, thumb, ball] = got; if (ball !== undefined) q.s.ball = ball; if (shaft) applyClub(q.s, q.track, shaft, thumb);
+      await S.saveSwing(q.s, null, null); if (!live()) return;
+      q.model = modelFor(q.s, q.track); q.img.dataset.p = ''; shown = -1; line(); set(g);
+    } catch { /* the guides fall back to an estimate */ }
   },
 
   // Mark an alignment stick on the setup frame, so alignment is measured against it.
@@ -1740,7 +1747,7 @@ function makeSwing(r, { view, source, prefs, batch = null, videoId = null, clip 
   return {
     id: newId(), date, view, source, hand: prefs.hand, heightIn: prefs.heightIn, width: r.width, fps: r.fps, realFps: r.realFps,
     timing: r.timing, pos: r.pos, thumbs: r.thumbs, results: r.results, statuses: r.statuses, priorities: r.priorities, tempo: r.tempo, problems: r.problems, corrected: {},
-    box: E.swingBox(r.track, r.pos, r.width), detect: r.detect, batch, videoId, clip, stick: r.stick || null, shaft: r.shaft || null, model, club: r.club || 'iron',
+    box: E.swingBox(r.track, r.pos, r.width), detect: r.detect, batch, videoId, clip, stick: r.stick || null, shaft: r.shaft || null, ...(r.ball === undefined ? {} : { ball: r.ball }), model, club: r.club || 'iron',
     ...(warmup || drill ? { warmup: true } : {}), ...(drill ? { drill } : {}), ...(tour ? { tour: true } : {}),
   };
 }
@@ -1757,7 +1764,9 @@ async function finishSwing(r, opts) {
 }
 
 /** The club hasn't been looked for on both sides, or timed when it's on line, yet. Marks you made are kept. */
-const needsClub = (s) => !s.shaft || (s.shaft.by !== 'you' && (!s.shaft.both || (s.shaft.none && !s.shaft.timed && s.view !== 'face')));
+const needsShaft = (s) => !s.shaft || (s.shaft.by !== 'you' && (!s.shaft.both || (s.shaft.none && !s.shaft.timed && s.view !== 'face')));
+/** The same, or the ball hasn't been looked for. */
+const needsClub = (s) => needsShaft(s) || (s.view !== 'face' && s.ball === undefined);
 /** Saves where the club was seen on a swing, moves the takeaway to where the shaft is level, and works out the numbers again. */
 function applyClub(s, track, shaft, thumb) {
   s.shaft = shaft;
@@ -1766,10 +1775,15 @@ function applyClub(s, track, shaft, thumb) {
   if (shaft.by === 'you') s.corrected = { ...s.corrected, takeaway: true };
   s.pos = pos; Object.assign(s, remeasure(s, track)); s.box = E.swingBox(track, s.pos, s.width);
 }
-/** Looks for the club in a saved swing's video. Resolves to [shaft, still] or null. */
+/** Looks for the club and the ball in a saved swing's video, whichever hasn't been. Resolves to [shaft or null, still, ball] or null. */
 async function lookForClub(s, track, blob, live) {
   const c = await M.openClip(blob);
-  try { const f = await M.findClub(c.video, track, s.pos, { view: s.view, hand: s.hand, heightIn: s.heightIn, stopped: () => !live(), slow: s.timing?.slow || 1, club: s.club || 'iron' }); return f && [f, Number.isFinite(f.i) ? await M.still(c.video, track[f.i].t) : null]; } finally { c.close(); }
+  try {
+    const how = { view: s.view, hand: s.hand, heightIn: s.heightIn, stopped: () => !live() };
+    const f = needsShaft(s) ? await M.findClub(c.video, track, s.pos, { ...how, slow: s.timing?.slow || 1, club: s.club || 'iron' }) : null; if (!live()) return null;
+    const ball = s.view === 'face' ? undefined : s.ball ?? (await M.findBall(c.video, track, s.pos, how).catch(() => false));
+    return live() && (f || ball !== undefined) ? [f, f && Number.isFinite(f.i) ? await M.still(c.video, track[f.i].t) : null, ball] : null;
+  } finally { c.close(); }
 }
 const warmSwitch = (on, about) => `<button class="setrow switch" role="switch" id="warmup" aria-checked="${on}"><span>Warm-up<small>${about}</small></span><i></i></button>`;
 function wireWarm(ids) {

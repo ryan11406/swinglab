@@ -41,13 +41,19 @@ export function modelFor(s, track) {
   // The grip's few inches past the wrist don't stretch with the swing's height.
   const at = (t) => { const w = on(golferAt(t).wrL), g = on(gripAt(t)), q = put(golferAt(t).wrL); return [q[0] + k * (g[0] - w[0]), q[1] + k * (g[1] - w[1])]; };
   const span = (a, b) => Array.from({ length: 25 }, (_, n) => at(a + ((b - a) * n) / 24));
-  const pos = { ...s.pos, ...(back ? { backswing: back.i } : {}), ...(down ? { downswing: down.i } : {}) };
-  const order = E.POSITIONS.filter((p) => Number.isFinite(pos[p]));
+  // The frame for each level position can be a little before or after level. Show the model with its lead arm as far past
+  // level as yours is there, so its hands aren't left hanging at level while yours have moved on.
+  const pos = s.pos, order = E.POSITIONS.filter((p) => Number.isFinite(pos[p])), TIMES = { ...TRUE_TIMES };
+  for (const [name, reach] of [['backswing', 0.1], ['downswing', 0.05]]) {
+    const q = track[pos[name]]?.p; if (!q || !(name === 'backswing' ? back : down)) continue;
+    const drop = (q[R.LWr][1] - q[R.LSh][1]) / L, off = (t) => { const g = golferAt(t); return Math.abs((on(g.wrL)[1] - on(g.shL)[1]) / 0.874 - drop); };
+    for (let d = -reach; d <= reach + 1e-9; d += 0.002) if (off(TRUE_TIMES[name] + d) < off(TIMES[name])) TIMES[name] = TRUE_TIMES[name] + d;
+  }
   const timeOf = (f) => {
     if (f <= pos[order[0]]) return 0;
     for (let n = 1; n < order.length; n++) {
       const a = pos[order[n - 1]], b = pos[order[n]];
-      if (f <= b) { const ta = TRUE_TIMES[order[n - 1]], tb = TRUE_TIMES[order[n]]; return b > a ? ta + ((tb - ta) * (f - a)) / (b - a) : tb; }
+      if (f <= b) { const ta = TIMES[order[n - 1]], tb = TIMES[order[n]]; return b > a ? ta + ((tb - ta) * (f - a)) / (b - a) : tb; }
     }
     return TRUE_TIMES.finish;
   };
@@ -56,13 +62,16 @@ export function modelFor(s, track) {
 
 /** The textbook club at a frame, held by the model's hands. */
 export function guideFor(s, track, i, model) {
-  const guide = E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club });
+  const guide = E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club, ball: s.ball || null });
   // Held by the model's hands, not yours: it shows the whole ideal position.
   if (guide?.club && model) {
     const t = model.timeOf(i), at = model.at(t), dx = at[0] - guide.club.from[0], dy = at[1] - guide.club.from[1];
     // At address and impact the clubhead belongs on the ball, wherever the model's hands are.
     const onBall = ['address', 'impact'].includes(guide.position) && guide.ball;
-    if (t <= TRUE_TIMES.follow) guide.club = { ...guide.club, from: at, to: onBall ? guide.ball : [guide.club.to[0] + dx, guide.club.to[1] + dy] };
+    let to = onBall ? guide.club.to : [guide.club.to[0] + dx, guide.club.to[1] + dy];
+    // Going back, the shaft points down at the ball from the model's hands, not from wherever yours are.
+    if (s.view !== 'face' && guide.position === 'backswing') { const a = [at[0] - guide.ball[0], at[1] - guide.ball[1]], n = Math.hypot(...a) || 1, len = Math.hypot(guide.club.to[0] - guide.club.from[0], guide.club.to[1] - guide.club.from[1]); to = [at[0] + (a[0] / n) * len, at[1] + (a[1] / n) * len]; }
+    if (t <= TRUE_TIMES.follow) guide.club = { ...guide.club, from: at, to };
   }
   return guide;
 }

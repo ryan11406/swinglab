@@ -26,14 +26,17 @@ export function drawOverlay(ctx, o) {
   const strong = (pts, color, w = 2) => { under(pts, w); line(pts, color, w); };
   const dot = (q, color, r = 2.2) => { ctx.fillStyle = '#06110f80'; ctx.beginPath(); ctx.arc(q[0], q[1], (r + 0.7) * u, 0, 7); ctx.fill(); ctx.fillStyle = color; ctx.beginPath(); ctx.arc(q[0], q[1], r * u, 0, 7); ctx.fill(); };
   // Text is drawn in real pixels: browsers can't set type at a fraction of a pixel and scale it up.
+  const used = []; // where labels already are, so they never sit on each other
   const label = (text, x, y, color) => {
     if (o.plain || (o.numbersOnly && !text.endsWith('°'))) return; // small pictures: lines only, or lines and angles
     const m = ctx.getTransform(), px = m.a * u;
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.font = `700 ${12.5 * px}px -apple-system, system-ui, sans-serif`; ctx.textBaseline = 'middle';
-    const w = ctx.measureText(text).width + 9 * px, right = m.e + m.a * (o.width || 1);
-    const X = Math.min(Math.max(m.e + m.a * x, m.e + 2 * px), right - w - 2 * px), Y = m.f + m.a * y;
-    ctx.fillStyle = '#0a1917e6'; ctx.beginPath(); ctx.roundRect(X, Y - 9.5 * px, w, 19 * px, 6 * px); ctx.fill();
+    const w = ctx.measureText(text).width + 9 * px, right = Math.min(m.e + m.a * (o.width || 1), ctx.canvas.width), tall = 19 * px;
+    const X = Math.min(Math.max(m.e + m.a * x, Math.max(m.e, 0) + 2 * px), right - w - 2 * px); let Y = m.f + m.a * y;
+    for (let n = 0; n < 4; n++) { const hit = used.find((q) => X < q[0] + q[2] && q[0] < X + w && Math.abs(Y - q[1]) < tall); if (!hit) break; Y = hit[1] + tall + 2 * px; }
+    used.push([X, Y, w]);
+    ctx.fillStyle = '#0a1917e6'; ctx.beginPath(); ctx.roundRect(X, Y - 9.5 * px, w, tall, 6 * px); ctx.fill();
     ctx.fillStyle = color; ctx.fillText(text, X + 4.5 * px, Y + 0.6 * px); ctx.restore();
   };
   // A hollow ring: marks a spot without hiding what's under it.
@@ -54,16 +57,19 @@ export function drawOverlay(ctx, o) {
       // Grip: solid and thick at your hands. Shaft: dashed. Clubhead: a solid head at the far end.
       const [h, t] = [g.club.from, g.club.to], L = Math.hypot(t[0] - h[0], t[1] - h[1]) || 1e-6, d = [(t[0] - h[0]) / L, (t[1] - h[1]) / L];
       const gripEnd = [h[0] + d[0] * Math.min(L * 0.3, 11 * g.perIn), h[1] + d[1] * Math.min(L * 0.3, 11 * g.perIn)];
-      under([h, t], 2.4); line([gripEnd, t], gold, 2, [6, 4]);
+      if (!g.club.endOn) { under([h, t], 2.4); line([gripEnd, t], gold, 2, [6, 4]); }
       if (g.club.full) { under([h, gripEnd], 5); line([h, gripEnd], gold, 5); }
       // The head: a short blade across the end of the shaft, wider and rounder for a driver.
-      const n = [-d[1], d[0]], w = (g.kind === 'driver' ? 4.5 : 3) * g.perIn, back = (g.kind === 'driver' ? 1.6 : 0.6) * g.perIn;
+      // Seen end on, there's no shaft to see, and the blade stands on its heel.
+      const n = g.club.toe || [-d[1], d[0]], w = (g.kind === 'driver' ? 4.5 : 3) * g.perIn, back = (g.kind === 'driver' ? 1.6 : 0.6) * g.perIn;
+      // The blade's thickness goes back along the shaft's line, or up from the ground when it's sitting on it.
+      const b = g.club.toe && !g.club.endOn ? [0, -2.4] : d;
       const toe = [t[0] + n[0] * w, t[1] + n[1] * w], heel = [t[0] - n[0] * w * 0.25, t[1] - n[1] * w * 0.25];
       ctx.save(); ctx.fillStyle = gold; ctx.strokeStyle = '#06110f'; ctx.lineWidth = u * 1.2;
-      ctx.beginPath(); ctx.moveTo(...heel); ctx.lineTo(...toe); ctx.lineTo(toe[0] + d[0] * back, toe[1] + d[1] * back); ctx.lineTo(heel[0] + d[0] * back, heel[1] + d[1] * back); ctx.closePath();
+      ctx.beginPath(); ctx.moveTo(...heel); ctx.lineTo(...toe); ctx.lineTo(toe[0] + b[0] * back, toe[1] + b[1] * back); ctx.lineTo(heel[0] + b[0] * back, heel[1] + b[1] * back * (b === d ? 1 : 0.6)); ctx.closePath();
       if (g.kind === 'driver') { ctx.beginPath(); ctx.ellipse((heel[0] + toe[0]) / 2 + d[0] * back / 2, (heel[1] + toe[1]) / 2 + d[1] * back / 2, w * 0.7, back + w * 0.15, Math.atan2(n[1], n[0]), 0, 7); }
       ctx.fill(); ctx.stroke(); ctx.restore();
-      if (!g.club.full) dot(t, gold, 2.2); // short stubs: the club points at or away from the camera
+      if (!g.club.full && !g.club.endOn) dot(t, gold, 2.2); // short stubs: the club points at or away from the camera
     }
     ctx.save(); ctx.globalAlpha = 0.9; dot(g.ball, COLOR.club, 2.2); ctx.restore();
   }

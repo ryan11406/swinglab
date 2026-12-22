@@ -139,3 +139,37 @@ export function levelTime(found, times, club = 'iron') {
   const from = after !== undefined ? a : b, t = times[from] - slope[from] / rate;
   return Math.abs(t - times[from]) < 0.12 ? t : null;
 }
+
+/**
+ * The ball at setup: a small round spot on the ground that's there all through the backswing and gone after impact. Anything
+ * that stays (other balls, a tray, a stick) or that isn't ball-sized is ignored. before, after: the same crop of the ground
+ * from a still camera, as [{ data, width, height }], from the backswing and from after the hit. perIn: pixels to the inch.
+ * Returns [x, y] in crop pixels, or null.
+ */
+export function spotBall(before, after, perIn) {
+  const { width: W, height: H } = before[0], n = W * H, v = [];
+  const flat = (set) => { const out = [0, 1, 2].map(() => new Float32Array(n)); for (let c = 0; c < 3; c++) for (let i = 0; i < n; i++) { v.length = 0; for (const f of set) v.push(f.data[i * 4 + c]); out[c][i] = middle(v); } return out; };
+  const B = flat(before), A = flat(after), r = 0.6 * perIn, disc = [], ring = [];
+  for (let y = -Math.ceil(2 * perIn); y <= 2 * perIn; y++) for (let x = -Math.ceil(2 * perIn); x <= 2 * perIn; x++) { const d = Math.hypot(x, y); if (d <= r) disc.push(y * W + x); else if (d > 1.25 * perIn && d <= 1.9 * perIn) ring.push([y * W + x, Math.floor(((Math.atan2(y, x) + Math.PI) / (2 * Math.PI)) * 7.999)]); }
+  // How a spot differs from the ground around it, in the direction it differs from it in B. Every side counts, so an edge or a line scores low.
+  const score = (i) => {
+    let best = Infinity; const mid = [0, 0, 0], was = [0, 0, 0], sides = Array.from({ length: 8 }, () => [0, 0, 0, 0]);
+    for (const k of disc) for (let c = 0; c < 3; c++) { mid[c] += B[c][i + k] / disc.length; was[c] += A[c][i + k] / disc.length; }
+    const change = mid.map((q, c) => q - was[c]), size = Math.hypot(...change); if (size < 22) return 0;
+    for (const [k, s] of ring) { for (let c = 0; c < 3; c++) sides[s][c] += B[c][i + k] - A[c][i + k]; sides[s][3]++; }
+    const look = Array.from({ length: 8 }, () => [0, 0, 0]); for (const [k, s] of ring) for (let c = 0; c < 3; c++) look[s][c] += B[c][i + k];
+    for (let s = 0; s < 8; s++) {
+      const moved = Math.hypot(...[0, 1, 2].map((c) => sides[s][c] / sides[s][3])), out = [0, 1, 2].reduce((q, c) => q + (mid[c] - look[s][c] / sides[s][3]) * change[c], 0) / size;
+      best = Math.min(best, out, size - moved * 1.5);
+    }
+    return best;
+  };
+  const m = Math.ceil(2 * perIn) + 1, found = [], step = Math.max(1, Math.round(perIn * 0.2));
+  for (let y = m; y < H - m; y += step) for (let x = m; x < W - m; x += step) { const q = score(y * W + x); if (q > 0) found.push([q, x, y]); }
+  found.sort((a, b) => b[0] - a[0]);
+  const top = found[0]; if (!top || top[0] < 18) return null;
+  // One ball only: a second spot nearly as clear, somewhere else, means neither can be trusted.
+  const rival = found.find((q) => Math.hypot(q[1] - top[1], q[2] - top[2]) > 2.5 * perIn); if (rival && rival[0] > top[0] * 0.6) return null;
+  let sx = 0, sy = 0, sw = 0; for (const [q, x, y] of found) if (Math.hypot(x - top[1], y - top[2]) < perIn && q > top[0] * 0.5) { sx += x * q; sy += y * q; sw += q; }
+  return [sx / sw, sy / sw];
+}

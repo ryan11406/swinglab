@@ -363,12 +363,13 @@ export function cropTo(box, shape, width = 9 / 16) {
 
 /**
  * How to show two golfers side by side at the same size with their feet lined up, whatever the shape of each video or how
- * big they are in it. Each: { track, pos, box }. Returns { shape, views: [{ x, y, w, h }] } in each picture's own heights;
+ * big they are in it. Each: { track, pos, box, ball }, the ball kept in view when it was seen. Returns { shape, views: [{ x, y, w, h }] } in each picture's own heights;
  * a view can reach past the edge of its picture.
  */
 export function matchFrames(each) {
-  const m = each.map(({ track, pos, box: [x0, y0, x1, y1] }) => {
+  const m = each.map(({ track, pos, box: [x0, y0, x1, y1], ball }) => {
     const L = legLength(track) || 0.3, p = track[pos.address].p, x = (p[SLOT.lAn][0] + p[SLOT.rAn][0]) / 2, y = Math.max(p[SLOT.lAn][1], p[SLOT.rAn][1]);
+    if (ball) { x0 = Math.min(x0, ball[0] - 0.1 * L); x1 = Math.max(x1, ball[0] + 0.1 * L); }
     return { L, x, y, left: (x - x0) / L, right: (x1 - x) / L, up: (y - y0) / L };
   });
   const most = (k) => Math.max(...m.map((q) => q[k])), down = 0.28, left = most('left') + 0.05, right = most('right') + 0.05, up = most('up') + 0.25;
@@ -818,38 +819,44 @@ export class SwingWatcher {
  * most teaching positions are described with. Down the line it also returns the plane zone: the wedge between
  * the shaft line at setup and the line from the ball through the trail shoulder.
  *
- * Returns { ball, zone: [ball, shaftEnd, shoulderEnd] | null, position, club: { from, to } | null, head, note } in picture units.
+ * ball: where the real ball was seen, if it was. Otherwise it's worked out from the hands and a usual shaft angle.
+ * Returns { ball, seen, zone: [ball, shaftEnd, shoulderEnd] | null, position, club: { from, to } | null, head, note } in picture units.
  */
 export const GUIDE_CLUB_IN = 37, GUIDE_DRIVER_IN = 45;
-export function clubGuide({ track, pos, view, hand = 'right', heightIn = 70, index, club = 'iron' }) {
+export function clubGuide({ track, pos, view, hand = 'right', heightIn = 70, index, club = 'iron', ball: seen = null }) {
   const driver = club === 'driver', LEN = driver ? GUIDE_DRIVER_IN : GUIDE_CLUB_IN;
   const c = makeContext(track, pos, { view, hand, heightIn }), s = c.sign, Lp = LEN / c.inch;
   const A = c.hands('address'), at = track[pos.address].p;
   const ground = median(['LHe', 'LTo', 'THe', 'TTo'].map((j) => at[c.R[j]][1]));
   // Shaft angle at setup: steep enough that the clubhead reaches the ground from where your hands are.
-  const drop = clamp((ground - A[1]) * c.inch / LEN, 0.35, 0.95), down = Math.asin(drop);
+  // A small error in how tall you look moves this a lot when the shaft is steep, so it's kept to angles golfers really use.
+  const DEG = Math.PI / 180, down = clamp(Math.asin(clamp((ground - A[1]) * c.inch / LEN, 0.35, 0.95)), (driver ? 38 : 47) * DEG, (driver ? 52 : 60) * DEG);
   // Face-on, the ball sits a little ahead of centre for an iron, and inside the lead heel for a driver.
   const ankL = c.pt('address', 'LAn'), ankT = c.pt('address', 'TAn'), heelL = c.pt('address', 'LHe');
   const faceBall = driver ? heelL[0] - s * Math.abs(ankL[0] - ankT[0]) * 0.08 : (ankL[0] + ankT[0]) / 2 + s * Math.abs(ankL[0] - ankT[0]) * 0.08;
-  const ball = view === 'dtl' ? [A[0] + s * Lp * Math.cos(down), ground] : [faceBall, ground];
+  const ball = view !== 'dtl' ? [faceBall, ground] : seen || [A[0] + (s * (ground - A[1])) / Math.tan(down), ground];
   const unit = (v) => { const n = Math.hypot(v[0], v[1]) || 1; return [v[0] / n, v[1] / n]; };
   const along = (from, dir, len) => [from[0] + dir[0] * len, from[1] + dir[1] * len];
   let zone = null;
   if (view === 'dtl') {
     const sh = c.pt('address', 'TSh');
-    zone = [ball, along(ball, unit([A[0] - ball[0], A[1] - ball[1]]), Lp * 2.1), along(ball, unit([sh[0] - ball[0], sh[1] - ball[1]]), Lp * 2.4)];
+    // Top edge: from the ball through the trail shoulder. Bottom edge: up the shaft line at setup, but never less than 9° or more
+    // than 12° under the top one. Hands set very low or high would otherwise make the slot as wide or as tight as the setup is off.
+    const rise = (q) => Math.atan2(ball[1] - q[1], s * (ball[0] - q[0])), high = rise(sh), low = clamp(rise(A), high - 12 * DEG, high - 9 * DEG);
+    const ray = (a, len) => along(ball, [-s * Math.cos(a), -Math.sin(a)], len);
+    zone = [ball, ray(low, Lp * 2.1), ray(high, Lp * 2.4)];
   }
   // Which position is on screen: only exact positions get a club, give or take a frame.
   const position = POSITIONS.find((p) => Math.abs(pos[p] - index) <= 1) || null;
   const kind = driver ? 'driver' : 'iron', perIn = 1 / c.inch; // picture units per inch, for drawing the grip and clubhead to scale
-  if (!position || position === 'finish') return { ball, zone, position, club: null, kind, perIn, note: position ? null : 'Step to a position to see the club guide.' };
+  if (!position || position === 'finish') return { ball, seen: !!seen, zone, position, club: null, kind, perIn, note: position ? null : 'Step to a position to see the club guide.' };
   const H = c.hands(index), sh = c.pt(index, 'LSh');
   const lead = unit([H[0] - sh[0], H[1] - sh[1]]);
   // Perpendicular to the lead arm, on the upward side: a full wrist hinge with the lead arm level.
   const hinge = (() => { const a = [-lead[1], lead[0]], b = [lead[1], -lead[0]]; return a[1] < b[1] ? a : b; })();
   const deg2 = (d) => (d * Math.PI) / 180;
   const toGround = (dir) => Math.max(0.2 * Lp, (ground - H[1]) / Math.max(0.2, dir[1]));
-  let dir, len, note;
+  let dir, len, note, toe = null;
   if (view === 'face') {
     ({
       address: () => {
@@ -868,17 +875,23 @@ export function clubGuide({ track, pos, view, hand = 'right', heightIn = 70, ind
       follow: () => { dir = [s, 0]; len = Lp; note = 'Shaft parallel to the ground, pointing at the target'; },
     })[position]();
   } else {
-    const plane = unit([A[0] - ball[0], A[1] - ball[1]]); // up the setup shaft line, away from the ball
+    const plane = unit([zone[1][0] - ball[0], zone[1][1] - ball[1]]); // up the bottom edge of the slot, away from the ball
+    // Shaft level and on the target line: seen from behind, the clubhead is at the height of the hands and just outside
+    // them, with the toe up and leaning with your spine.
+    const ends = () => { const h = c.hip('address'), q = c.chest('address'); dir = [s, 0]; len = 1.5 / c.inch; toe = unit([q[0] - h[0], q[1] - h[1]]); };
     ({
       address: () => { dir = unit([ball[0] - A[0], ball[1] - A[1]]); len = Lp; note = 'Shaft from your hands down to the ball'; },
-      takeaway: () => { dir = unit([s * 0.35, -1]); len = Lp * 0.14; note = 'Shaft parallel to the target line: it points at the camera, so the clubhead sits just outside your hands'; },
+      takeaway: () => { ends(); note = 'Shaft level and pointing at the camera, so all you see is the clubhead, level with the hands and just outside them, toe up'; },
       backswing: () => { dir = unit([H[0] - ball[0], H[1] - ball[1]]); len = Lp * 0.85; note = 'Shaft pointing back down at the ball line'; },
       top: () => { dir = unit([s * 0.2, -1]); len = Lp * 0.12; note = 'Shaft parallel to the target line, pointing at the target, away from the camera'; },
       transition: () => { dir = unit([s * 0.2, -1]); len = Lp * 0.12; note = 'Hands dropping inside the zone before the body unwinds'; },
-      downswing: () => { dir = plane; len = Lp * 0.85; note = 'Shaft parallel to your setup shaft line, on or just under it'; },
+      downswing: () => { dir = plane; len = Lp * 0.85; note = 'Shaft parallel to the bottom edge of the slot'; },
       impact: () => { dir = unit([ball[0] - H[0], ball[1] - H[1]]); len = Math.hypot(ball[0] - H[0], ball[1] - H[1]); note = 'Shaft back on its setup line, through the ball'; },
-      follow: () => { dir = unit([-s * 0.2, -1]); len = Lp * 0.12; note = 'Shaft parallel to the target line again, now pointing back at the camera'; },
+      follow: () => { ends(); note = 'Shaft level again and pointing at the target, so the clubhead is behind the hands, toe up'; },
     })[position]();
   }
-  return { ball, zone, position, club: { from: H, to: along(H, dir, len), full: len > Lp * 0.5 }, kind, perIn, note };
+  // On the ground: the hosel just short of the ball, the sole flat and the toe pointing away from you.
+  let to = along(H, dir, len); const grounded = view === 'dtl' && ['address', 'impact'].includes(position);
+  if (grounded) { to = [ball[0] - s * 1.6 / c.inch, ball[1] + (seen ? 0.6 / c.inch : 0)]; toe = [s, 0]; }
+  return { ball, seen: !!seen, zone, position, club: { from: H, to, full: len > Lp * 0.5, toe, endOn: !!toe && !grounded }, kind, perIn, note };
 }

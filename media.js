@@ -1,7 +1,7 @@
 // Reading frames out of a video, and recording from the camera.
 import { startPose, restartPose, detect } from './pose.js';
 import { analyze, atShaft, measure, makeContext, findSwings, clamp, median, POSITIONS } from './engine.js';
-import { findShafts, shaftAtP2, levelTime, VIEWPORT } from './clubfind.js';
+import { findShafts, shaftAtP2, levelTime, spotBall, VIEWPORT } from './clubfind.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const once = (el, ev, ms = 8000) => new Promise((ok, no) => {
@@ -247,6 +247,7 @@ export async function analyzeClip(blob, { view, hand, heightIn, range, scan, sti
     if (r.ok) {
       step(0.98, 'Looking for the club');
       const shaft = await findClub(v, r.track, r.pos, { view, hand, heightIn, stopped, slow: r.timing?.slow || 1, club: opts.club }).catch(() => null); stop();
+      if (view === 'dtl') { r.ball = await findBall(v, r.track, r.pos, { view, hand, heightIn, stopped }).catch(() => false); stop(); }
       if (shaft) {
         const pos = atShaft(r.pos, shaft, r.track.length);
         Object.assign(r, { shaft, pos }, measure(r.track, pos, { ...opts, realFps: r.realFps, quality: r.problems, timing: r.timing, shaft }));
@@ -293,6 +294,25 @@ export async function findClub(v, track, pos, { view = 'dtl', hand = 'right', he
   }
   const back = ([x, y]) => [(x / k + x0) / H, (y / k + y0) / H], i = ks[p.k];
   return { i, both: true, timed: true, from: back(p.from), to: back(p.to), inches: p.side * p.length * Math.cos((p.angle * Math.PI) / 180) };
+}
+
+/**
+ * Looks for the ball at setup, down the line, by what's on the ground during the backswing and gone after impact.
+ * Resolves to [x, y] in picture heights, or false when it can't be told.
+ */
+export async function findBall(v, track, pos, { view = 'dtl', hand = 'right', heightIn = 70, stopped = () => false } = {}) {
+  const c = makeContext(track, pos, { view, hand, heightIn }), H = v.videoHeight, pxIn = H / c.inch, per = 6, at = track[pos.address].p;
+  if (view !== 'dtl' || pxIn < 4) return false;
+  const spread = (a, b, n) => [...new Set(Array.from({ length: n }, (_, k) => Math.round(a + ((b - a) * k) / (n - 1))))].filter((i) => i >= 0 && i < track.length);
+  // The hands are well up from lead-arm-level going back to lead-arm-level coming down, so the club is off the ground too.
+  const before = spread(pos.backswing, pos.downswing, 5), after = spread(Math.min(pos.follow + 1, track.length - 1), track.length - 1, 5);
+  if (before.length < 3 || after.length < 3) return false;
+  const toes = ['LTo', 'TTo'].map((j) => at[c.R[j]][0]), toe = c.sign > 0 ? Math.max(...toes) : Math.min(...toes), feet = ['LHe', 'LTo', 'THe', 'TTo'].map((j) => at[c.R[j]][1]).sort((a, b) => a - b), ground = (feet[1] + feet[2]) / 2;
+  const cv = document.createElement('canvas'), wide = 40, tall = 30, k = per / pxIn; cv.width = wide * per; cv.height = tall * per;
+  const x0 = c.sign > 0 ? toe * H + 5 * pxIn : toe * H - (5 + wide) * pxIn, y0 = ground * H - 18 * pxIn, g = cv.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high';
+  const grab = async (list) => { const out = []; for (const i of list) { if (stopped()) return null; await seek(v, track[i].t); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#777'; g.fillRect(0, 0, cv.width, cv.height); g.setTransform(k, 0, 0, k, -x0 * k, -y0 * k); g.drawImage(v, 0, 0); out.push(g.getImageData(0, 0, cv.width, cv.height)); } return out; };
+  const B = await grab(before), A = B && (await grab(after)); if (!A) return false;
+  const q = spotBall(B, A, per); return q ? [(q[0] / k + x0) / H, (q[1] / k + y0) / H] : false;
 }
 
 /** A small picture of one moment. */

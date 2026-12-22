@@ -329,6 +329,11 @@ test('club guide: plane zone and textbook club', () => {
     // At the takeaway face-on, the club points away from the target.
     const gt = E.clubGuide({ track: r.track, pos: r.pos, view, hand, heightIn: 70, index: r.pos.takeaway });
     if (view === 'face') assert.ok(s * (gt.club.to[0] - gt.club.from[0]) < 0);
+    // Down the line it points at the camera: the clubhead is level with the hands and just outside them, toe up.
+    else for (const p of ['takeaway', 'follow']) {
+      const { club } = E.clubGuide({ track: r.track, pos: r.pos, view, hand, heightIn: 70, index: r.pos[p] }), inch = (0.491 * 70) / E.legLength(r.track), out = s * (club.to[0] - club.from[0]) * inch;
+      assert.ok(Math.abs(club.to[1] - club.from[1]) * inch < 0.5 && out > 0 && out < 3, `${p} ${hand} ${out}`); assert.ok(club.toe[1] < -0.5 && s * club.toe[0] > 0);
+    }
   }
   const { r } = run({ view: 'face' });
   assert.equal(E.clubGuide({ track: r.track, pos: r.pos, view: 'face', heightIn: 70, index: r.pos.address + 5 }).club, null, 'between positions: no club');
