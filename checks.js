@@ -376,7 +376,7 @@ export const CHECKS = [
     lowDrills: d('clubShouldersDown', 'chair'), highDrills: d('wallHead', 'clubShoulders'), draw: 'spine',
   },
   {
-    id: 'd-backplane', view: 'dtl', position: 'backswing', label: 'On plane', unit: 'in', signed: true, range: [-4, 8], margin: 5, cap: 0.56, weight: 0.55, family: 'arm-plane', source: 'guide', joints: [HANDS, 'TSh'],
+    id: 'd-backplane', view: 'dtl', position: 'backswing', label: 'On plane', unit: 'in', signed: true, range: [-7, 8], margin: 5, cap: 0.56, weight: 0.55, family: 'arm-plane', source: 'guide', joints: [HANDS, 'TSh'],
     value: (c) => c.fromPlane(c.hands('backswing')),
     about: 'Where your hands are, with your lead arm level, compared with a line from your hands at setup up through your trail shoulder. Positive is above the line, out toward the ball (steeper), negative is below it (flatter). A good spot is hands over the balls of your feet, covering your chest. This follows your hands, not the club, and the target is a guideline.',
     good: 'Your hands are in the usual zone for this point in the backswing.',

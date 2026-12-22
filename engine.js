@@ -361,6 +361,22 @@ export function cropTo(box, shape, width = 9 / 16) {
   return { x: clamp((x0 + x1) / 2 - w / 2, 0, width - w), y: clamp(y1 - y0 > h ? y1 - h : (y0 + y1) / 2 - h / 2, 0, 1 - h), w, h };
 }
 
+/**
+ * How to show two golfers side by side at the same size with their feet lined up, whatever the shape of each video or how
+ * big they are in it. Each: { track, pos, box }. Returns { shape, views: [{ x, y, w, h }] } in each picture's own heights;
+ * a view can reach past the edge of its picture.
+ */
+export function matchFrames(each) {
+  const m = each.map(({ track, pos, box: [x0, y0, x1, y1] }) => {
+    const L = legLength(track) || 0.3, p = track[pos.address].p, x = (p[SLOT.lAn][0] + p[SLOT.rAn][0]) / 2, y = Math.max(p[SLOT.lAn][1], p[SLOT.rAn][1]);
+    return { L, x, y, left: (x - x0) / L, right: (x1 - x) / L, up: (y - y0) / L };
+  });
+  const most = (k) => Math.max(...m.map((q) => q[k])), down = 0.28, left = most('left') + 0.05, right = most('right') + 0.05, up = most('up') + 0.25;
+  // Tall enough to read on half a phone's width, not so tall that the buttons leave the screen.
+  const shape = clamp((left + right) / (up + down), 0.52, 0.8), h = Math.max(up + down, (left + right) / shape), w = h * shape, spare = (w - left - right) / 2;
+  return { shape, views: m.map((q) => ({ x: q.x - (left + spare) * q.L, y: q.y - (h - down) * q.L, w: w * q.L, h: h * q.L })) };
+}
+
 /** Keep hand-corrected positions in order. Returns null when the move isn't possible. */
 export function movePosition(pos, name, index, count) {
   const k = POSITIONS.indexOf(name);

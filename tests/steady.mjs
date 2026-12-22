@@ -99,3 +99,15 @@ test('the crop holds the golfer, keeps its shape and never leaves the picture', 
   }
   assert.deepEqual(E.cropTo(undefined, 0.74, 9 / 16).x >= 0, true, 'swings saved before crops existed');
 });
+
+test('side by side: both golfers come out the same size with their feet in the same place, however they were filmed', () => {
+  for (const view of ['dtl', 'face']) {
+    const a = analyze({ view, scale: 0.17 }), b = analyze({ view, scale: 0.4 }), W = 9 / 16;
+    const wide = b.track.map((f) => ({ ...f, p: f.p.map((q) => [q[0] * 0.8 + 0.9, q[1] * 0.8 + 0.1, q[2]]) })); // the second one sits in a wide, letterboxed video
+    const each = [{ track: a.track, pos: a.pos, box: E.swingBox(a.track, a.pos, W) }, { track: wide, pos: b.pos, box: E.swingBox(wide, b.pos, 2.17) }], m = E.matchFrames(each);
+    const at = (n, i, j) => { const v = m.views[n], q = each[n].track[i].p[j]; return [(q[0] - v.x) / v.w, (q[1] - v.y) / v.h]; };
+    for (const j of [E.J.lAn, E.J.rAn, E.J.lHip, E.J.nose]) { const p = at(0, a.pos.address, j), q = at(1, b.pos.address, j); assert.ok(Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.04, `${view} ${j} ${p} ${q}`); }
+    for (const [n, r] of [[0, a], [1, b]]) for (let i = r.pos.address; i <= r.pos.finish; i++) for (const j of [E.J.nose, E.J.lWr, E.J.rWr, E.J.lTo]) { const [x, y] = at(n, i, j); assert.ok(x > 0 && x < 1 && y > 0 && y < 1, `${view} stays in view`); }
+    assert.ok(m.shape >= 0.52 && m.shape <= 0.8);
+  }
+});

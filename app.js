@@ -11,7 +11,7 @@ import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
 import { spokenCall, SetupWatcher, TOPICS, drillResult, drillStep, framing, phoneTilt, FramingHelp } from './coach.js';
 
-const VERSION = '1.32';
+const VERSION = '1.33';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -969,29 +969,7 @@ const SCREENS = {
     const res = () => Math.min(ratio * zoom, Math.sqrt(1.2e7 / (box.offsetWidth * box.offsetHeight || 1))); // iOS caps canvas size
     const size = () => { canvas.width = box.offsetWidth * res(); canvas.height = box.offsetHeight * res(); paint(); };
     const perIn = E.legLength(track) / (0.491 * (s.heightIn || 70)); // picture heights per inch
-    // A model swing's hands (the 3D golfer in body.js), scaled to your leg length and started from your hands at
-    // address. Frames are matched to the model by swing position, so at Top it shows the model's hands at the top.
-    const model = (() => {
-      const L = E.legLength(track), R = E.roles(s.hand), A = track[s.pos.address]?.p;
-      if (!L || !A) return null;
-      // Starts from your hands at address. Sideways it's scaled by your leg length; up and down by the drop from
-      // your trail shoulder to your hands at address, so how high it goes is judged against your own posture.
-      const g0 = golferAt(0), m0 = project(g0.wrL, s.view, s.hand), ms = project(g0.shT, s.view, s.hand);
-      const k = L / 0.874, mine = E.bestOf(A[R.LWr], A[R.TWr]), drop = mine[1] - A[R.TSh][1];
-      const ky = E.clamp(drop / (m0[1] - ms[1]), 0.6 * k, 1.8 * k);
-      const at = (t) => { const m = project(golferAt(t).wrL, s.view, s.hand); return [mine[0] + k * (m[0] - m0[0]), mine[1] + ky * (m[1] - m0[1])]; };
-      const span = (a, b) => Array.from({ length: 25 }, (_, n) => at(a + ((b - a) * n) / 24));
-      const order = E.POSITIONS.filter((p) => Number.isFinite(s.pos[p]));
-      const timeOf = (f) => {
-        if (f <= s.pos[order[0]]) return 0;
-        for (let n = 1; n < order.length; n++) {
-          const a = s.pos[order[n - 1]], b = s.pos[order[n]];
-          if (f <= b) { const ta = TRUE_TIMES[order[n - 1]], tb = TRUE_TIMES[order[n]]; return b > a ? ta + ((tb - ta) * (f - a)) / (b - a) : tb; }
-        }
-        return TRUE_TIMES.finish;
-      };
-      return { back: span(0, TRUE_TIMES.top), down: span(TRUE_TIMES.top, TRUE_TIMES.impact), at, timeOf };
-    })();
+    const model = modelFor(s, track);
     const lineUnit = () => Math.sqrt(zoom) / (box.offsetHeight * zoom);
     $('#topro')?.addEventListener('click', async () => { stop(); const pro = proFor(await S.listSwings(), s); if (!live()) return; if (pro) comparePro(s, pro, pos); else { toast('Add a pro’s video first'); go('tour', { view: s.view }); } });
     $('.keybox').addEventListener('toggle', (e) => S.settings.write({ keyOpen: e.target.open }));
@@ -1014,14 +992,7 @@ const SCREENS = {
       const shown = s.results.filter((r) => isPicked(r.id)).map((r) => ({ r, c: checkById[r.id] }))
         .filter(({ c, r }) => c && (c.draw === 'club-line' ? s.shaft?.to && Math.abs(i - s.shaft.i) <= 1 : i === s.pos[c.position] || i === r.i || (mode === 'focus' && c.id === S.settings.read().focus) || (c.position === pos && i >= s.pos[pos] && i < sectionEnd(pos)) || kept.has(c.id) || PATHS.includes(c.draw) || (c.draw === 'pocket' && i > s.pos.top))); // kept checks draw on every frame
       const pathPick = shown.find(({ c }) => PATHS.includes(c.draw)), path = !!pathPick, on = (id) => shown.some(({ c }) => c.id === id);
-      const layers = on2(), guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club }) : null;
-      // The textbook club is held by the model's hands, not yours: it shows the whole ideal position.
-      if (guide?.club && model) {
-        const t = model.timeOf(i), at = model.at(t), dx = at[0] - guide.club.from[0], dy = at[1] - guide.club.from[1];
-        // At address and impact the clubhead belongs on the ball, wherever the model's hands are.
-        const onBall = ['address', 'impact'].includes(guide.position) && guide.ball;
-        if (t <= TRUE_TIMES.follow) guide.club = { ...guide.club, from: at, to: onBall ? guide.ball : [guide.club.to[0] + dx, guide.club.to[1] + dy] };
-      }
+      const layers = on2(), guide = layers.club ? guideFor(s, track, i, model) : null;
       if (!blob) { // no video: the key frame stills, and the skeleton on every frame in between
         const at = E.POSITIONS.find((p) => (s.thumbAt?.[p] ?? s.pos[p]) === i), im = $('.stage img');
         if (im) { im.style.visibility = at ? '' : 'hidden'; if (at && im.dataset.p !== at) { im.dataset.p = at; im.src = s.thumbs[at]; } }
@@ -1246,31 +1217,53 @@ const SCREENS = {
     const get = async (id) => { const [s, track] = await Promise.all([S.getSwing(id), S.getTrack(id)]); return [s, track, s ? await S.videoFor(s) : null]; };
     const both = await Promise.all(ids.map(get));
     if (!live()) return;
-    if (both.some((b) => !b[0])) return back();
+    if (both.some((b) => !b[0] || !b[1])) return back();
     const [A, B] = both.map(([s, track, blob]) => ({ s, track, blob }));
     app.innerHTML = `${bar('Compare')}
-      <div class="pair">${[A, B].map(({ s }) => `<div class="box" style="--aspect:${s.width}"><canvas></canvas><span class="tag">${names ? names[ids.indexOf(s.id)] : when(s.date)}</span></div>`).join('')}</div>
+      <div class="pair">${[A, B].map(({ s }) => `<div class="box"><img alt=""><canvas></canvas><span class="tag">${names ? names[ids.indexOf(s.id)] : when(s.date)}</span></div>`).join('')}</div>
       <div class="scrub" role="slider" tabindex="0" aria-label="Swing position">${E.POSITIONS.map((_, k) => `<i style="left:${(k / 8) * 100}%"></i>`).join('')}<b></b></div>
       <div class="play"><span></span><span></span><button class="go" aria-label="Play both in slow motion">${icon('play')}</button><span></span><span></span></div>
       <div class="strip text-only" style="margin-top:14px">${E.POSITIONS.map((p, k) => `<button data-k="${k}">${E.POSITION_NAMES[p]}</button>`).join('')}</div>
+      <div class="toggles">${[['skeleton', 'Skeleton'], ['angles', 'Angles'], ['lines', 'Lines'], ['club', 'Model']].map(([k, t]) => `<button data-layer="${k}">${t}</button>`).join('')}</div>
+      <p class="mute small" id="ckey" style="margin-top:6px"></p>
       <div id="table" style="margin-top:12px"></div>`;
     let g = 0, playing = false, raf; // 0 to 8: position 0 is address, 8 is finish, in step for both swings
     const boxes = $$('.pair .box');
-    [A, B].forEach((q, n) => { q.box = boxes[n]; q.canvas = $('canvas', boxes[n]); });
+    [A, B].forEach((q, n) => { q.box = boxes[n]; q.canvas = $('canvas', boxes[n]); q.img = $('img', boxes[n]); q.model = q.track && modelFor(q.s, q.track); });
+    // Both golfers are cropped to the same size, with their feet in the same place, however each was filmed.
+    const fit = E.matchFrames([A, B].map(({ s, track }) => ({ track, pos: s.pos, box: E.swingBox(track, s.pos, s.width) })));
+    $('.pair').style.setProperty('--shape', fit.shape);
+    const place = (q, n) => {
+      const w = q.box.clientWidth, h = q.box.clientHeight, f = fit.views[n]; q.k = h / f.h; // screen pixels to one picture height
+      for (const el of [q.img, q.clip?.video]) if (el) el.style.cssText = `width:${q.k * q.s.width}px;height:${q.k}px;left:${-f.x * q.k}px;top:${-f.y * q.k}px`;
+      return { w, h, f };
+    };
+    const layers = { skeleton: false, angles: false, lines: false, club: false, ...S.settings.read().layers3 };
     const spot = (q, v) => { const k = Math.min(7, Math.floor(v)), a = q.s.pos[E.POSITIONS[k]], b = q.s.pos[E.POSITIONS[k + 1]]; return Math.round(a + (b - a) * (v - k)); };
     for (const q of [A, B]) q.show = latest(async (k) => { if (q.clip) await M.seek(q.clip.video, q.track[k].t); });
     const draw = () => {
-      for (const q of [A, B]) {
-        const r = q.box.getBoundingClientRect(), d = Math.min(3, devicePixelRatio || 1), c = q.canvas, k = spot(q, g);
-        if (c.width !== Math.round(r.width * d)) { c.width = r.width * d; c.height = r.height * d; }
-        const x = c.getContext('2d'), tall = Math.min(c.height, c.width / q.s.width);
-        x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height); x.translate((c.width - tall * q.s.width) / 2, (c.height - tall) / 2); x.scale(tall, tall);
-        drawOverlay(x, { frame: q.track[k], address: q.track[q.s.pos.address], view: q.s.view, hand: q.s.hand, width: q.s.width, unit: d / tall, skeleton: true, lines: true });
-        q.show(k);
-      }
+      [A, B].forEach((q, n) => {
+        const { w, h, f } = place(q, n), d = Math.min(3, devicePixelRatio || 1), c = q.canvas, i = spot(q, g), near = E.POSITIONS[Math.round(g)], still = q.s.pos[near] === i;
+        if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
+        // With no video, the saved still shows at each position, and the skeleton in between.
+        if (q.img.dataset.p !== near) { q.img.dataset.p = near; q.img.src = q.s.thumbs[near]; }
+        q.img.style.visibility = !q.clip && still ? '' : 'hidden';
+        const x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height); x.scale(q.k * d, q.k * d); x.translate(-f.x, -f.y);
+        const t = q.model?.timeOf(i);
+        drawOverlay(x, { frame: q.track[i], address: q.track[q.s.pos.address], track: q.track, index: i, pos: q.s.pos, view: q.s.view, hand: q.s.hand, width: q.s.width, unit: 0.85 / q.k, perIn: E.legLength(q.track) / (0.491 * (q.s.heightIn || 70)),
+          ...layers, skeleton: layers.skeleton || (!q.clip && !still), numbersOnly: true, guide: layers.club ? guideFor(q.s, q.track, i, q.model) : null, model: layers.club && q.model ? { back: q.model.back, down: q.model.down, t, now: q.model.at(t) } : null });
+        q.show(i);
+      });
       const p = Math.round(g); $('.scrub b').style.left = `${(g / 8) * 100}%`; $('.scrub').setAttribute('aria-valuetext', E.POSITION_NAMES[E.POSITIONS[p]]);
       $$('.strip button').forEach((b) => current(b, +b.dataset.k === p));
     };
+    const keys = () => {
+      $$('[data-layer]').forEach((b) => b.setAttribute('aria-pressed', layers[b.dataset.layer]));
+      $('#ckey').innerHTML = [layers.lines && `<b style="color:${COLOR.hipline}">Pink</b>: hips at address. <b>White</b>: spine${A.s.view === 'dtl' ? `. <b style="color:${COLOR.path}">Teal</b>: hand path` : ''}.`, layers.club && `<b style="color:${COLOR.club}">Purple</b>: the model’s hands and club, sized to each golfer.`].filter(Boolean).join(' ');
+    };
+    $$('[data-layer]').forEach((b) => b.addEventListener('click', () => { layers[b.dataset.layer] = !layers[b.dataset.layer]; S.settings.write({ layers3: layers }); keys(); draw(); }));
+    keys();
+    const ro = new ResizeObserver(() => draw()); ro.observe($('.pair'));
     let shown = -1;
     const table = () => {
       const p = Math.round(g); if (p === shown) return; shown = p;
@@ -1292,9 +1285,9 @@ const SCREENS = {
     const rail = $('.scrub'), drag = (e) => { const b = rail.getBoundingClientRect(); set(((e.clientX - b.left) / b.width) * 8); };
     rail.addEventListener('pointerdown', (e) => { halt(); rail.setPointerCapture(e.pointerId); drag(e); }); rail.addEventListener('pointermove', (e) => rail.hasPointerCapture(e.pointerId) && drag(e));
     rail.addEventListener('keydown', (e) => { const d = { ArrowLeft: -0.1, ArrowRight: 0.1 }[e.key]; if (d) { halt(); set(g + d); } });
-    leave = () => { halt(); A.clip?.close(); B.clip?.close(); };
+    leave = () => { halt(); ro.disconnect(); A.clip?.close(); B.clip?.close(); };
     set(Math.max(0, E.POSITIONS.indexOf(position)));
-    for (const q of [A, B]) if (q.blob) try { const c = await M.openClip(q.blob); if (!live()) return c.close(); q.clip = c; c.video.classList.remove('offstage'); q.canvas.before(c.video); draw(); } catch { /* the skeleton still shows */ }
+    for (const q of [A, B]) if (q.blob) try { const c = await M.openClip(q.blob); if (!live()) return c.close(); await M.seek(c.video, q.track[spot(q, g)].t); if (!live()) return c.close(); q.clip = c; c.video.classList.remove('offstage'); q.canvas.before(c.video); draw(); } catch { /* the skeleton still shows */ }
   },
 
   // Mark an alignment stick on the setup frame, so alignment is measured against it.
@@ -1845,6 +1838,43 @@ async function drawFaults(s, live) {
 
 const current = (b, on) => (on ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current'));
 const strip = (s, now) => `<div class="strip">${E.POSITIONS.map((p) => `<button data-pos="${p}" ${p === now ? 'aria-current="true"' : ''}><span class="pic">${pic(s, p)}${mark(s.statuses[p])}</span>${E.POSITION_NAMES[p]}</button>`).join('')}</div>`;
+/**
+ * A model swing's hands (the 3D golfer in body.js), scaled to your leg length and started from your hands at
+ * address. Frames are matched to the model by swing position, so at Top it shows the model's hands at the top.
+ */
+function modelFor(s, track) {
+  const L = E.legLength(track), R = E.roles(s.hand), A = track[s.pos.address]?.p;
+  if (!L || !A) return null;
+  // Starts from your hands at address. Sideways it's scaled by your leg length; up and down by the drop from
+  // your trail shoulder to your hands at address, so how high it goes is judged against your own posture.
+  const g0 = golferAt(0), m0 = project(g0.wrL, s.view, s.hand), ms = project(g0.shT, s.view, s.hand);
+  const k = L / 0.874, mine = E.bestOf(A[R.LWr], A[R.TWr]), drop = mine[1] - A[R.TSh][1];
+  const ky = E.clamp(drop / (m0[1] - ms[1]), 0.6 * k, 1.8 * k);
+  const at = (t) => { const m = project(golferAt(t).wrL, s.view, s.hand); return [mine[0] + k * (m[0] - m0[0]), mine[1] + ky * (m[1] - m0[1])]; };
+  const span = (a, b) => Array.from({ length: 25 }, (_, n) => at(a + ((b - a) * n) / 24));
+  const order = E.POSITIONS.filter((p) => Number.isFinite(s.pos[p]));
+  const timeOf = (f) => {
+    if (f <= s.pos[order[0]]) return 0;
+    for (let n = 1; n < order.length; n++) {
+      const a = s.pos[order[n - 1]], b = s.pos[order[n]];
+      if (f <= b) { const ta = TRUE_TIMES[order[n - 1]], tb = TRUE_TIMES[order[n]]; return b > a ? ta + ((tb - ta) * (f - a)) / (b - a) : tb; }
+    }
+    return TRUE_TIMES.finish;
+  };
+  return { back: span(0, TRUE_TIMES.top), down: span(TRUE_TIMES.top, TRUE_TIMES.impact), at, timeOf };
+}
+/** The textbook club at a frame, held by the model's hands. */
+function guideFor(s, track, i, model) {
+  const guide = E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club });
+  // The textbook club is held by the model's hands, not yours: it shows the whole ideal position.
+  if (guide?.club && model) {
+    const t = model.timeOf(i), at = model.at(t), dx = at[0] - guide.club.from[0], dy = at[1] - guide.club.from[1];
+    // At address and impact the clubhead belongs on the ball, wherever the model's hands are.
+    const onBall = ['address', 'impact'].includes(guide.position) && guide.ball;
+    if (t <= TRUE_TIMES.follow) guide.club = { ...guide.club, from: at, to: onBall ? guide.ball : [guide.club.to[0] + dx, guide.club.to[1] + dy] };
+  }
+  return guide;
+}
 /** The pro to hold a swing up against: same angle, and the same club and hand when there's a choice. Newest first. */
 function proFor(every, s) {
   const mine = every.filter((q) => q.tour && q.view === s.view && q.id !== s.id), fit = (q) => (q.hand === s.hand) * 2 + ((q.club || 'iron') === (s.club || 'iron'));

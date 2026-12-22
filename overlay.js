@@ -25,7 +25,7 @@ export function drawOverlay(ctx, o) {
   const dot = (q, color, r = 2.2) => { ctx.fillStyle = '#06110f80'; ctx.beginPath(); ctx.arc(q[0], q[1], (r + 0.7) * u, 0, 7); ctx.fill(); ctx.fillStyle = color; ctx.beginPath(); ctx.arc(q[0], q[1], r * u, 0, 7); ctx.fill(); };
   // Text is drawn in real pixels: browsers can't set type at a fraction of a pixel and scale it up.
   const label = (text, x, y, color) => {
-    if (o.plain) return; // small pictures: lines only
+    if (o.plain || (o.numbersOnly && !text.endsWith('°'))) return; // small pictures: lines only, or lines and angles
     const m = ctx.getTransform(), px = m.a * u;
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.font = `700 ${12.5 * px}px -apple-system, system-ui, sans-serif`; ctx.textBaseline = 'middle';
