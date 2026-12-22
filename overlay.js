@@ -1,5 +1,5 @@
 // Draws the skeleton, angles and reference lines over a video frame.
-import { roles, mid, jointAngle, bestOf } from './engine.js';
+import { roles, mid, jointAngle, bestOf, gripOf } from './engine.js';
 
 // Green, amber, red and grey mean a check's result, and only ever mark the check you've selected.
 // Every reference line has a color of its own, none of them a result color.
@@ -16,7 +16,7 @@ export function drawOverlay(ctx, o) {
   const hip = (f = frame) => mid(P('LHip', f), P('THip', f)), chest = (f = frame) => mid(P('LSh', f), P('TSh', f));
   const head = (f = frame) => mid(P('LEar', f), P('TEar', f)), hands = (f = frame) => bestOf(P('LWr', f), P('TWr', f));
   // The wrists are what's tracked and measured. For showing a path beside the model's, carry on along the forearm to the grip.
-  const grip = (f = frame) => bestOf(...['L', 'T'].map((k) => { const w = P(k + 'Wr', f), e = P(k + 'El', f); return [w[0] + (w[0] - e[0]) * 0.3, w[1] + (w[1] - e[1]) * 0.3, Math.min(w[2], e[2] + 0.2)]; }));
+  const grip = (f = frame) => gripOf(f.p, R);
   ctx.lineCap = ctx.lineJoin = 'round';
   const line = (pts, color, w = 1, dash = [], alpha = 1) => {
     ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = w * u * 1.4; ctx.setLineDash(dash.map((d) => d * u));
@@ -76,8 +76,18 @@ export function drawOverlay(ctx, o) {
   if (o.model && o.perIn && o.model.t > 0.02 && o.model.t <= 1.2) {
     // The model's hand path: a soft purple band about 4 in wide (purple is always the textbook swing),
     // and a dashed purple ring where the model's hands are now.
+    // Coming down, the way back is dropped to keep it clear, and down the line there's a second band: the golfer's own way
+    // down, from their top into the same place as the model. It's outlined in teal, the color of their real path.
     const band = (pts) => line(pts, COLOR.club, (4 * o.perIn) / (u * 1.4), [], 0.2);
-    band(o.model.back); if (o.model.t > 0.85) band(o.model.down);
+    const own = o.model.t > 0.86 && view !== 'face' ? o.model.own : null;
+    band(o.model.t > 0.86 ? o.model.down : o.model.back);
+    if (own) {
+      const w = 2.2 * o.perIn, side = (k) => own.map((q, i) => { const a = own[Math.max(0, i - 1)], b = own[Math.min(own.length - 1, i + 1)], n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [q[0] - (k * w * (b[1] - a[1])) / n, q[1] + (k * w * (b[0] - a[0])) / n]; });
+      ctx.save(); ctx.globalAlpha = 0.14; ctx.fillStyle = COLOR.path; ctx.beginPath(); [...side(1), ...side(-1).reverse()].forEach((q, i) => (i ? ctx.lineTo(...q) : ctx.moveTo(...q))); ctx.closePath(); ctx.fill(); ctx.restore();
+      for (const k of [1, -1]) line(side(k), COLOR.path, 1.3, [], 0.85);
+    }
+    // The real path over the bands, even when Lines is off: the bands are there to judge it by.
+    if (view !== 'face' && !o.lines && !o.pathShown && o.track && o.index > o.pos.top) strong(o.track.slice(o.pos.top, Math.min(o.index, o.pos.impact) + 1).map((f) => grip(f)), COLOR.path, 2.4);
     const q = o.model.now;
     for (const [w, col, dash] of [[3.4, '#06110fb3', []], [1.8, COLOR.club, [2.5, 2]]]) { ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = w * u; ctx.setLineDash(dash.map((k) => k * u)); ctx.beginPath(); ctx.arc(q[0], q[1], 6.5 * u, 0, 7); ctx.stroke(); ctx.restore(); }
   }
@@ -155,6 +165,13 @@ export function drawOverlay(ctx, o) {
     line(path(o.pos.address, Math.min(o.pos.top, Math.max(o.index, o.pos.address + 1))), COLOR.path, 1.6, [4, 4], 0.9);
     if (o.index > o.pos.top) strong(path(o.pos.top, Math.min(o.index, o.pos.impact)), c, 2.6);
     ring(hands(), c);
+  }
+  if (d === 'slot' && o.slot) {
+    // The slot's two edges, and where the hands are against it.
+    const [b0, e1, e2] = o.slot, w = hands();
+    line([b0, e1], c, 1.8, [6, 4]); line([b0, e2], c, 1.8, [6, 4]);
+    const m = [(e1[0] - b0[0]) / Math.hypot(e1[0] - b0[0], e1[1] - b0[1]) + (e2[0] - b0[0]) / Math.hypot(e2[0] - b0[0], e2[1] - b0[1]), (e1[1] - b0[1]) / Math.hypot(e1[0] - b0[0], e1[1] - b0[1]) + (e2[1] - b0[1]) / Math.hypot(e2[0] - b0[0], e2[1] - b0[1])];
+    const k = ((w[0] - b0[0]) * m[0] + (w[1] - b0[1]) * m[1]) / (m[0] ** 2 + m[1] ** 2); strong([[b0[0] + k * m[0], b0[1] + k * m[1]], w], c, 3); ring(w, c);
   }
   if (d === 'chest-line') {
     // The line up the middle of the chest, which from behind is the spine line, and how far the hands are past it.

@@ -483,7 +483,7 @@ export function stickAim(stick, { width = 9 / 16, hand = 'right' } = {}) {
   return deg(Math.atan((-(hand === 'left' ? -1 : 1) * (vx - cx) * Math.cos(tilt)) / FOCAL));
 }
 
-export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, width = 9 / 16, stick = null, corrected = {}, shaft = null, club = 'iron' }) {
+export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, width = 9 / 16, stick = null, corrected = {}, shaft = null, club = 'iron', ball = null }) {
   const R = roles(hand), sign = hand === 'left' ? -1 : 1, L = legLength(track);
   const inch = (0.491 * heightIn) / L; // hip to ankle is about 49% of height
   let setup = null;
@@ -561,6 +561,15 @@ export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, w
     const h = mid(p[R.LHip], p[R.THip]), q = mid(p[R.LSh], p[R.TSh]), w = bestOf(p[R.LWr], p[R.TWr]);
     return (w[0] - (h[0] + ((q[0] - h[0]) * (w[1] - h[1])) / (q[1] - h[1]))) * sign * inch;
   };
+  /**
+   * How far the hands are above the middle of the slot, square to it: positive is over it, toward the ball. The slot comes
+   * from the real ball and the golfer's own setup, so it doesn't matter where the backswing went. NaN when the ball wasn't seen.
+   */
+  const aboveSlot = (p) => {
+    if (!ball) return NaN;
+    const { low, high } = slotAngles(ball, hands('address'), pt('address', 'TSh'), sign), a = (low + high) / 2, w = bestOf(p[R.LWr], p[R.TWr]);
+    return (Math.sin(a) * sign * (w[0] - ball[0]) - Math.cos(a) * (w[1] - ball[1])) * inch;
+  };
   /** How far the hands are in front of the middle of the trail upper arm. */
   const pastBicep = (p) => (bestOf(p[R.LWr], p[R.TWr])[0] - (p[R.TSh][0] + p[R.TEl][0]) / 2) * sign * inch;
 
@@ -610,7 +619,7 @@ export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, w
     shoulders: () => settled(jw('LSh'), jw('TSh')) - ref,
     stick: ref,
   };
-  return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, along, handsAlong, handsOut, handsLeave, levelDown, pastSpine, pastBicep, shaft, club, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
+  return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, along, handsAlong, handsOut, handsLeave, levelDown, pastSpine, pastBicep, aboveSlot, shaft, club, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
 }
 
 // How wrong the timing of a fast position can easily be: about one frame at 60 a second.
@@ -822,6 +831,17 @@ export class SwingWatcher {
  * ball: where the real ball was seen, if it was. Otherwise it's worked out from the hands and a usual shaft angle.
  * Returns { ball, seen, zone: [ball, shaftEnd, shoulderEnd] | null, position, club: { from, to } | null, head, note } in picture units.
  */
+/**
+ * The two edges of the slot, as angles up from the ground at the ball. Top: through the trail shoulder. Bottom: up the shaft
+ * line at setup, but never less than 9° or more than 12° under the top. Hands set very low or high would otherwise make the
+ * slot as wide or as tight as the setup is off.
+ */
+export function slotAngles(ball, handsAt, shoulder, sign) {
+  const rise = (q) => Math.atan2(ball[1] - q[1], sign * (ball[0] - q[0])), high = rise(shoulder), D = Math.PI / 180;
+  return { high, low: clamp(rise(handsAt), high - 12 * D, high - 9 * D) };
+}
+/** About where the hands hold the club: the clearer wrist, carried on a little along its forearm. */
+export const gripOf = (p, R) => bestOf(...['L', 'T'].map((k) => { const w = p[R[k + 'Wr']], e = p[R[k + 'El']]; return [w[0] + (w[0] - e[0]) * 0.3, w[1] + (w[1] - e[1]) * 0.3, Math.min(w[2], e[2] + 0.2)]; }));
 export const GUIDE_CLUB_IN = 37, GUIDE_DRIVER_IN = 45;
 export function clubGuide({ track, pos, view, hand = 'right', heightIn = 70, index, club = 'iron', ball: seen = null }) {
   const driver = club === 'driver', LEN = driver ? GUIDE_DRIVER_IN : GUIDE_CLUB_IN;
@@ -840,9 +860,7 @@ export function clubGuide({ track, pos, view, hand = 'right', heightIn = 70, ind
   let zone = null;
   if (view === 'dtl') {
     const sh = c.pt('address', 'TSh');
-    // Top edge: from the ball through the trail shoulder. Bottom edge: up the shaft line at setup, but never less than 9° or more
-    // than 12° under the top one. Hands set very low or high would otherwise make the slot as wide or as tight as the setup is off.
-    const rise = (q) => Math.atan2(ball[1] - q[1], s * (ball[0] - q[0])), high = rise(sh), low = clamp(rise(A), high - 12 * DEG, high - 9 * DEG);
+    const { low, high } = slotAngles(ball, A, sh, s);
     const ray = (a, len) => along(ball, [-s * Math.cos(a), -Math.sin(a)], len);
     zone = [ball, ray(low, Lp * 2.1), ray(high, Lp * 2.4)];
   }

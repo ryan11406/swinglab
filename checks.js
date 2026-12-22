@@ -454,6 +454,16 @@ export const CHECKS = [
     lowDrills: d('pumpDrill'), highDrills: d('pocket', 'headcover', 'backToTarget'), draw: 'plane',
   },
   {
+    id: 'd-slot', view: 'dtl', position: 'downswing', label: 'Hands in the slot', unit: 'in', signed: true, range: [-7, 3], margin: 2, cap: 0.62, weight: 0.95, family: 'over-the-top', source: 'guide', trial: true, joints: [HANDS, 'TSh'],
+    // Only with the real ball: a guessed one can be several inches off, and so would this be.
+    value: (c) => c.aboveSlot(c.levelDown()),
+    about: 'With your lead arm level coming down, how far your hands are above or below the middle of the slot, the blue wedge from the ball up to your trail shoulder. Positive is above it, out toward the ball: steep. Negative is below it. It’s set by your own ball and setup, so it doesn’t depend on your backswing or on where your top is. That’s the difference from Over the top, which compares your hands with your own path going back. This follows your hands, not the club, and only shows when the ball can be seen in the video.',
+    good: 'Your hands are in the slot, with room to swing from the inside.',
+    low: 'Your hands are well under the slot, behind you. The club can get stuck there, with blocks and hooks.',
+    high: 'Your hands are above the slot, out toward the ball, so the club comes down steep. That can happen even when they’re inside the path they took going back.',
+    lowDrills: d('pumpDrill'), highDrills: d('pocket', 'pumpDrill', 'backToTarget'), draw: 'slot',
+  },
+  {
     id: 'd-chesthands', view: 'dtl', position: 'downswing', label: 'Hands past your chest', unit: 'in', signed: true, range: [-12, 1.5], margin: 2.5, highOnly: true, when: 'miss', cap: 0.62, weight: 0.9, family: 'over-the-top', source: 'guide', trial: true, joints: [HANDS, 'TSh', 'TEl', ...HIP],
     value: (c) => c.pastSpine(c.levelDown()),
     // A second opinion: the hands should also be well in front of the trail bicep. If they aren't, it isn't called a miss.

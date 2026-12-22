@@ -248,9 +248,10 @@ export async function analyzeClip(blob, { view, hand, heightIn, range, scan, sti
       step(0.98, 'Looking for the club');
       const shaft = await findClub(v, r.track, r.pos, { view, hand, heightIn, stopped, slow: r.timing?.slow || 1, club: opts.club }).catch(() => null); stop();
       if (view === 'dtl') { r.ball = await findBall(v, r.track, r.pos, { view, hand, heightIn, stopped }).catch(() => false); stop(); }
+      if (!shaft && r.ball) Object.assign(r, measure(r.track, r.pos, { ...opts, realFps: r.realFps, quality: r.problems, timing: r.timing, ball: r.ball }));
       if (shaft) {
         const pos = atShaft(r.pos, shaft, r.track.length);
-        Object.assign(r, { shaft, pos }, measure(r.track, pos, { ...opts, realFps: r.realFps, quality: r.problems, timing: r.timing, shaft }));
+        Object.assign(r, { shaft, pos }, measure(r.track, pos, { ...opts, realFps: r.realFps, quality: r.problems, timing: r.timing, shaft, ball: r.ball || null }));
         if (Number.isFinite(shaft.i)) thumbs.takeaway = await still(v, r.track[pos.takeaway].t);
       }
     }

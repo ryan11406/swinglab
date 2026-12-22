@@ -42,8 +42,8 @@ export function swingStory(swing) {
   if (swing.view === 'dtl') {
     const steepBack = off('d-takehands', 'high') || off('d-takelift', 'high') || off('d-backplane', 'high') || off('d-topplane', 'high');
     const flatBack = off('d-backplane', 'low') || off('d-topplane', 'low');
-    const overTop = off('d-ott', 'high') || off('d-path', 'high') || off('d-chesthands', 'high');
-    const insideDown = get('d-ott') && !overTop;
+    const overTop = off('d-ott', 'high') || off('d-path', 'high') || off('d-chesthands', 'high'), steepDown = off('d-slot', 'high');
+    const insideDown = get('d-ott') && !overTop && !steepDown;
     const standsUp = off('d-early', 'high') || off('d-downthrust', 'high') || off('d-impactposture', 'low'), creeps = off('d-topthrust', 'high');
     if (steepBack && overTop) links.push('Your hands go back steep and come down steeper: the backswing sets up the over-the-top move. Fixing the backswing makes the downswing easier to fix.');
     else if (steepBack && insideDown) links.push('Your hands go out and up going back, then drop back inside on the way down. That loop is why you aren’t coming over the top, but it’s a compensation, and it needs good timing.');
@@ -116,10 +116,10 @@ export function swingNarrative(swing) {
       out.push(`${take ? start : 'Going back you'}${plane ? `${take ? ', and you ' : ' '}${plane}` : ''}${extra}.${off('d-p2club', 'high') ? ' By the time the shaft is level, the club is too far inside, wrapped behind you.' : off('d-p2club', 'low') ? ' By the time the shaft is level, the club is well outside, picked up over the ball instead of turned back.' : ''}`);
     }
     // Coming down
-    if (has('d-ott', 'd-path', 'd-pocket', 'd-chesthands')) {
+    if (has('d-ott', 'd-path', 'd-pocket', 'd-chesthands', 'd-slot')) {
       const chest = off('d-chesthands', 'high'), ott = off('d-ott', 'high') || off('d-path', 'high'), drop = off('d-ott', 'low'), path = has('d-ott', 'd-path');
       const pk = !has('d-pocket') ? null : off('d-pocket', 'high') ? 'out' : off('d-pocket', 'low') ? 'down' : 'pocket';
-      const loop = (take === 'out' || steep) && path && !ott && !chest;
+      const loop = (take === 'out' || steep) && path && !ott && !chest && !off('d-slot', 'high');
       const parts = [];
       // The first move down: the "drop your hands to your trail pocket" feel.
       if (pk === 'pocket') parts.push('Your first move from the top drops your hands toward your trail pocket, the move that shallows the club.');

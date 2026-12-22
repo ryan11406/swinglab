@@ -268,3 +268,20 @@ test('coming down, the model’s wrists are at your own lead shoulder’s height
     assert.ok(Math.abs(ang(g.ball, g.club.from) - ang(g.club.from, g.club.to)) < 0.02);
   }
 });
+
+test('hands in the slot is judged from your own ball and setup, whatever your backswing did, and only with the ball seen', () => {
+  const read = (hand, change = {}, seen = true) => {
+    const { frames, width } = simulate({ view: 'dtl', hand, fps: 60, change }), o = { view: 'dtl', hand, heightIn: 70, width, srcFps: 60, luma: 120 }, r = E.analyze(frames, o), R = E.roles(hand), s = hand === 'left' ? -1 : 1, inch = (0.491 * 70) / E.legLength(r.track), A = r.track[r.pos.address].p;
+    const m = E.measure(r.track, r.pos, { ...o, realFps: 60, quality: [], timing: r.timing, ball: seen ? [A[R.LWr][0] + (s * 20) / inch, A[R.LAn][1] + 2 / inch] : null }); return (id) => m.results.find((q) => q.id === id);
+  };
+  for (const hand of ['right', 'left']) {
+    assert.equal(read(hand)('d-slot').status, 'good'); assert.equal(read(hand, {}, false)('d-slot'), undefined);
+    const out = bump(0.86, 1.14, -0.9), steep = read(hand, { across: out })('d-slot'); assert.ok(steep.value > 3 && steep.side === 'high', `${steep.value}`);
+    // Out going back and out coming down: the old path checks see nothing wrong, this one does.
+    const loop = read(hand, { across: (t) => out(t) + bump(0.2, 0.86, -1.2)(t) }); assert.notEqual(loop('d-ott').status === 'good' && loop('d-slot').status === 'good', true); assert.ok(loop('d-slot').value > 3);
+  }
+});
+test('your own way down starts at your top and joins the model’s by the time the lead arm is level', () => {
+  const { frames, width } = simulate({ view: 'dtl', fps: 60, change: { across: bump(0.6, 1.0, -0.4) } }), r = E.analyze(frames, { view: 'dtl', hand: 'right', heightIn: 70, width, srcFps: 60, luma: 120 }), R = E.roles('right'), inch = (0.491 * 70) / E.legLength(r.track), m = modelFor({ ...r, view: 'dtl', hand: 'right', heightIn: 70 }, r.track), q = r.track[r.pos.top].p[R.LWr];
+  const off = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) * inch; assert.ok(off(m.own[0], q) < 5, `${off(m.own[0], q)}`); assert.ok(off(m.down[0], m.own[0]) > 1); for (const k of [16, 20, 24]) assert.ok(off(m.own[k], m.down[k]) < 0.6);
+});

@@ -66,6 +66,7 @@ export const CUES = {
   'd-path': { low: 'Hands in front of you', high: 'Drop to your pocket' },
   'd-pocket': { low: 'Hands in front of you', high: 'Drop to your pocket' },
   'd-ott': { low: 'Hands in front of you', high: 'Drop to your pocket' },
+  'd-slot': { low: 'Hands in front of you', high: 'Drop to your pocket' },
   'd-chesthands': { high: 'Drop to your pocket' },
   'd-downthrust': { low: 'Don’t rock back', high: 'Hips back' },
   'd-impactposture': { low: 'Stay in your posture', high: 'Keep your chest up' },
