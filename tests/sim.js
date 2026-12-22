@@ -17,7 +17,7 @@ const gauss = () => { let s = 0; for (let i = 0; i < 6; i++) s += rand(); return
  * opts: view, hand, fps, lead (still seconds before), tail, noise (picture heights), change (golferAt offsets),
  * hide(t, key) → visibility override, slow (slo-mo factor), swings (start times for several swings)
  */
-export function simulate({ view = 'face', hand = 'right', fps = 240, lead = 1.2, tail = 1.0, noise = 0, change = {}, hide = null, slow = 1, starts = [0], gapBetween = 0, seed: sd = 7, scale = 0.42, dist = 3 } = {}) {
+export function simulate({ view = 'face', hand = 'right', fps = 240, lead = 1.2, tail = 1.0, noise = 0, change = {}, hide = null, slow = 1, starts = [0], gapBetween = 0, seed: sd = 7, scale = 0.42, dist = 3, eye = 0.85, aside = view === 'dtl' ? 0.35 : 0 } = {}) {
   seed = sd;
   const s = hand === 'left' ? -1 : 1, slots = order(hand);
   const end = starts[starts.length - 1] + 1.75 + tail, frames = [];
@@ -34,7 +34,8 @@ export function simulate({ view = 'face', hand = 'right', fps = 240, lead = 1.2,
       const depth = view === 'face' ? -q[2] : q[0];
       const z = dist / (dist + depth);
       const ix = view === 'face' ? s * q[0] : s * q[2], iy = -q[1];
-      const x = width / 2 + ix * scale * z, y = 0.92 + (iy + 0.0) * scale * z;
+      // The phone is at hand height, behind the hands down the line and in front of the chest face-on, as the app asks.
+      const x = width / 2 + (ix - s * aside) * z * scale, y = 0.92 + (-eye + (iy + eye) * z) * scale;
       let vis = 0.98;
       if (hide) vis = hide(local, KEYS[k], g) ?? vis;
       p.push([x + noise * gauss(), y + noise * gauss(), vis]);

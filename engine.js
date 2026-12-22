@@ -885,7 +885,7 @@ export function clubGuide({ track, pos, view, hand = 'right', heightIn = 70, ind
       backswing: () => { dir = unit([H[0] - ball[0], H[1] - ball[1]]); len = Lp * 0.85; note = 'Shaft pointing back down at the ball line'; },
       top: () => { dir = unit([s * 0.2, -1]); len = Lp * 0.12; note = 'Shaft parallel to the target line, pointing at the target, away from the camera'; },
       transition: () => { dir = unit([s * 0.2, -1]); len = Lp * 0.12; note = 'Hands dropping inside the zone before the body unwinds'; },
-      downswing: () => { dir = plane; len = Lp * 0.85; note = 'Shaft parallel to the bottom edge of the slot'; },
+      downswing: () => { dir = plane; len = Lp * 0.85; note = 'Shaft in the slot, the grip end pointing down at the ball'; },
       impact: () => { dir = unit([ball[0] - H[0], ball[1] - H[1]]); len = Math.hypot(ball[0] - H[0], ball[1] - H[1]); note = 'Shaft back on its setup line, through the ball'; },
       follow: () => { ends(); note = 'Shaft level again and pointing at the target, so the clubhead is behind the hands, toe up'; },
     })[position]();

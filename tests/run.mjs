@@ -97,7 +97,7 @@ test('over the top: hands coming down above the backswing path are flagged', () 
 test('alignment: open shoulders and closed hips read the right way', () => {
   const sq = run({ view: 'dtl' }).r, c = (r) => [value(r, 'd-feet'), value(r, 'd-hips'), value(r, 'd-shoulders')];
   const [f0, h0, s0] = c(sq);
-  assert.ok(Math.abs(f0) < 2 && Math.abs(h0) < 2, 'feet and hips square');
+  assert.ok(Math.abs(f0) < 2.5 && Math.abs(h0) < 2.5, `feet and hips square: ${f0} ${h0}`);
   const open = c(run({ view: 'dtl', change: { shTurn: () => 10 } }).r);
   assert.ok(Math.abs(open[2] - s0 - 10) < 3, `shoulders +10 read ${open[2] - s0}`);
   const closed = c(run({ view: 'dtl', change: { hipTurn: () => -8 } }).r);

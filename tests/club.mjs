@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { simulate } from './sim.js';
 import { golferAt, TRUE_TIMES } from '../body.js';
-import { modelFor, levelMoment } from '../model.js';
+import { modelFor, levelMoment, guideFor } from '../model.js';
 import * as E from '../engine.js';
 import * as T from '../trends.js';
 import { CHECKS, checkById, formatValue, formatRange } from '../checks.js';
@@ -254,5 +254,17 @@ test('the slot is a normal width whatever the setup, and the club sits flat behi
     const base = E.clubGuide({ track: r.track, pos: r.pos, view: 'dtl', hand, heightIn: 70, index: r.pos.impact }), ball = [base.ball[0] + (s * dx) / inch, base.ball[1] + dy / inch], g = E.clubGuide({ track: r.track, pos: r.pos, view: 'dtl', hand, heightIn: 70, index: r.pos.impact, ball });
     const rise = (q) => (Math.atan2(ball[1] - q[1], s * (ball[0] - q[0])) * 180) / Math.PI, wide = rise(g.zone[2]) - rise(g.zone[1]);
     assert.ok(wide > 8.9 && wide < 12.1, `${wide}`); assert.deepEqual(g.ball, ball); assert.deepEqual(g.club.toe, [s, 0]); assert.ok(s * (ball[0] - g.club.to[0]) * inch < 2);
+  }
+});
+
+test('coming down, the model’s wrists are at your own lead shoulder’s height and clear of your body, wherever your hands were at address', () => {
+  for (const hand of ['right', 'left']) for (const [out, drop] of [[0, 0], [0.04, 0], [-0.04, 0], [0, 0.05]]) {
+    const { frames, width } = simulate({ view: 'dtl', hand, fps: 60 }), r = E.analyze(frames, { view: 'dtl', hand, heightIn: 70, width, srcFps: 60, luma: 120 }), R = E.roles(hand), s = hand === 'left' ? -1 : 1, L = E.legLength(r.track), inch = (0.491 * 70) / L;
+    const track = r.track.map((f, i) => ({ ...f, p: f.p.map((q) => [...q]) })); for (const j of ['LWr', 'TWr']) track[r.pos.address].p[R[j]][0] += s * out;
+    for (let i = r.pos.top + 1; i < r.pos.impact; i++) for (const j of ['LWr', 'TWr', 'LSh']) track[i].p[R[j]][1] += drop; // the whole lead side lower
+    const m = modelFor({ ...r, view: 'dtl', hand, heightIn: 70 }, track), k = levelMoment(track, hand, r.pos.downswing), w = m.wristAt(TRUE_TIMES.downswing), A = track[r.pos.address].p, toe = (s > 0 ? Math.max : Math.min)(A[R.LTo][0], A[R.TTo][0]), past = s * (w[0] - toe) * inch;
+    assert.ok(Math.abs(w[1] - k.y) * inch < 0.5, `${out} ${drop}`); assert.ok(past < -4 && past > -13, `${past.toFixed(1)} in from the toes`);
+    const g = guideFor({ ...r, view: 'dtl', hand, heightIn: 70 }, track, r.pos.downswing, m), ang = (a, b) => Math.atan2(a[1] - b[1], s * (a[0] - b[0])); // the grip end points at the ball
+    assert.ok(Math.abs(ang(g.ball, g.club.from) - ang(g.club.from, g.club.to)) < 0.02);
   }
 });
