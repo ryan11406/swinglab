@@ -455,6 +455,11 @@ export function checkQuality(track, pos, { view, hand, luma = 120, coverage = 1,
  * hinges the club up early, so when the club was seen in the video, the takeaway moves to the frame where it was level.
  * One you set by hand is left alone. Returns the positions to use.
  */
+/**
+ * Impact, from when the ball left. hit: { i, sure }, i the last frame it was still there. At 50 frames a second or more
+ * that is impact, as near as it can be told. With fewer, impact falls somewhere before the next frame, so the closer of the two to the hands' own estimate is used.
+ */
+export const atHit = (pos, hit, count, corrected = {}) => (!Number.isFinite(hit?.i) || corrected?.impact ? pos : movePosition(pos, 'impact', hit.sure || hit.near ? hit.i : clamp(pos.impact, hit.i, hit.i + 1), count) || pos);
 export const atShaft = (pos, shaft, count, corrected = {}) => (!Number.isFinite(shaft?.i) || corrected?.takeaway ? pos : movePosition(pos, 'takeaway', shaft.i, count) || pos);
 export const shown = (swing) => swing.results.filter((r) => !r.quiet);
 

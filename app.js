@@ -12,7 +12,7 @@ import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
 import { spokenCall, SetupWatcher, TOPICS, drillResult, drillStep, framing, phoneTilt, FramingHelp } from './coach.js';
 
-const VERSION = '1.38';
+const VERSION = '1.39';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -225,7 +225,7 @@ function why(c, r) {
   const out = [];
   if (c.estimate) out.push('One camera can’t see depth, so this is worked out from an estimated 3D pose.');
   if (c.needsRate && swingNow.realFps < c.needsRate) out.push('This moves too fast for this video’s frame rate. Film in Slo-mo to get a better reading.');
-  else if (['transition', 'downswing', 'impact', 'follow'].includes(c.position)) out.push(c.position === 'impact' ? 'Impact is estimated from your hands, because the ball isn’t tracked.' : 'This part of the swing is fast, so a frame either way changes the number.');
+  else if (['transition', 'downswing', 'impact', 'follow'].includes(c.position)) out.push(c.position === 'impact' ? (swingNow.hit && !swingNow.corrected?.impact ? 'Impact is set by when the ball leaves, which is as close as this video’s frame rate allows.' : 'Impact is estimated from your hands, because the ball leaving couldn’t be seen.') : 'This part of the swing is fast, so a frame either way changes the number.');
   if (c.trial) out.push('This check is new and hasn’t been tested against a tour player’s swing on your phone, so treat it as a hint.');
   if (r.shaky) out.push('This one is borderline: reading the swing a frame earlier or later changes the answer, so it’s never spoken.');
   if (r.conf < c.cap * 0.7 && !c.needsRate) out.push('Some joints were hard to see in this frame.');
@@ -906,9 +906,9 @@ const SCREENS = {
     if (needsClub(s)) (async () => {
       const [track, blob] = await Promise.all([S.getTrack(id), S.videoFor(s)]); if (!track || !blob || !live()) return;
       const got = await lookForClub(s, track, blob, live); if (!got || !live()) return;
-      const [shaft, thumb, ball] = got, now = await S.getSwing(id); if (!now || !needsClub(now)) return;
-      if (ball !== undefined) now.ball = ball; if (shaft) applyClub(now, track, shaft, thumb); else if (ball) Object.assign(now, remeasure(now, track));
-      await S.saveSwing(now, null, null); if (live() && (ball || Number.isFinite(shaft?.i))) go('results', { id, fresh }, { keep: false, y: scrollY });
+      const now = await S.getSwing(id); if (!now || !needsClub(now)) return;
+      const changed = applyFound(now, track, got);
+      await S.saveSwing(now, null, null); if (live() && changed) go('results', { id, fresh }, { keep: false, y: scrollY });
     })().catch(() => {});
     const del = $('#del'); let sure = false;
     del.addEventListener('click', async () => { if (!sure) { sure = true; del.textContent = 'Delete?'; setTimeout(() => { sure = false; if (del.isConnected) del.innerHTML = icon('trash'); }, 3000); return; } await S.deleteSwing(id); toast('Swing deleted'); go(s.batch ? 'session' : 'home', s.batch ? { batch: s.batch } : {}, { keep: false }); });
@@ -1096,11 +1096,11 @@ const SCREENS = {
       (row || $('#checks')).append(link);
       link.addEventListener('click', () => { stop(); marking = true; if (!s.shaft?.to) frame(s.pos.takeaway); clubBox(); $('.stage').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
     }
-    async function setShaft(shaft, thumb, ball) {
-      const was = s.pos.takeaway; if (ball !== undefined) s.ball = ball; if (shaft) applyClub(s, track, shaft, thumb); else if (ball) Object.assign(s, remeasure(s, track));
+    async function setShaft(...found) {
+      const was = s.pos.takeaway, wasHit = s.pos.impact; applyFound(s, track, found);
       try { await S.saveSwing(s, null, null); } catch { toast('That didn’t save. Try again.'); }
       if (!live()) return;
-      refreshStrip(); ticks(); if (pos === 'takeaway' && i === was && s.pos.takeaway !== was) frame(s.pos.takeaway); if (pos === 'takeaway') enter(pos); paint();
+      refreshStrip(); ticks(); if (pos === 'takeaway' && i === was && s.pos.takeaway !== was) frame(s.pos.takeaway); if (pos === 'impact' && i === wasHit && s.pos.impact !== wasHit) frame(s.pos.impact); if (pos === 'takeaway' || pos === 'impact') enter(pos); paint();
     }
     async function markClub(x, y) {
       marking = false;
@@ -1293,7 +1293,7 @@ const SCREENS = {
     // The club or the ball hasn't been looked for in one of these yet: look now, then line them up again.
     for (const q of [A, B]) if (q.blob && live() && needsClub(q.s)) try {
       const got = await lookForClub(q.s, q.track, q.blob, live); if (!live()) return; if (!got) continue;
-      const [shaft, thumb, ball] = got; if (ball !== undefined) q.s.ball = ball; if (shaft) applyClub(q.s, q.track, shaft, thumb); else if (ball) Object.assign(q.s, remeasure(q.s, q.track));
+      applyFound(q.s, q.track, got);
       await S.saveSwing(q.s, null, null); if (!live()) return;
       q.model = modelFor(q.s, q.track); q.img.dataset.p = ''; shown = -1; line(); set(g);
     } catch { /* the guides fall back to an estimate */ }
@@ -1736,7 +1736,7 @@ const SCREENS = {
 
 // ───────────── shared pieces of screens ─────────────
 /** Everything a swing's numbers depend on, re-worked out after a position is moved or a stick is marked. */
-const remeasure = (s, track) => E.measure(track, s.pos, { view: s.view, hand: s.hand, heightIn: s.heightIn, width: s.width, stick: s.stick || null, shaft: s.shaft || null, ball: s.ball || null, club: s.club || 'iron', realFps: s.realFps, quality: s.problems, corrected: s.corrected, timing: s.timing });
+const remeasure = (s, track) => E.measure(track, s.pos, { view: s.view, hand: s.hand, heightIn: s.heightIn, width: s.width, stick: s.stick || null, shaft: s.shaft || null, ball: s.ball || null, club: s.club || 'iron', realFps: s.realFps, quality: s.problems, corrected: s.hit?.sure && s.pos.impact === s.hit.i ? { ...s.corrected, impact: true } : s.corrected, timing: s.timing });
 // Progress on a saved job: which swings in the video are finished. Kept apart from the job so the video isn't rewritten.
 const jobProgress = (id) => { try { return { done: [], ...JSON.parse(localStorage.getItem(`swinglab-job-${id}`) || '{}') }; } catch { return { done: [] }; } };
 const saveProgress = (id, prog) => { if (id) try { localStorage.setItem(`swinglab-job-${id}`, JSON.stringify(prog)); } catch { /* full */ } };
@@ -1748,7 +1748,7 @@ function makeSwing(r, { view, source, prefs, batch = null, videoId = null, clip 
   return {
     id: newId(), date, view, source, hand: prefs.hand, heightIn: prefs.heightIn, width: r.width, fps: r.fps, realFps: r.realFps,
     timing: r.timing, pos: r.pos, thumbs: r.thumbs, results: r.results, statuses: r.statuses, priorities: r.priorities, tempo: r.tempo, problems: r.problems, corrected: {},
-    box: E.swingBox(r.track, r.pos, r.width), detect: r.detect, batch, videoId, clip, stick: r.stick || null, shaft: r.shaft || null, ...(r.ball === undefined ? {} : { ball: r.ball }), model, club: r.club || 'iron',
+    box: E.swingBox(r.track, r.pos, r.width), detect: r.detect, batch, videoId, clip, stick: r.stick || null, shaft: r.shaft || null, ...(r.ball === undefined ? {} : { ball: r.ball, ...(r.ball ? { hit: r.hit ?? null } : {}) }), model, club: r.club || 'iron',
     ...(warmup || drill ? { warmup: true } : {}), ...(drill ? { drill } : {}), ...(tour ? { tour: true } : {}),
   };
 }
@@ -1766,8 +1766,8 @@ async function finishSwing(r, opts) {
 
 /** The club hasn't been looked for on both sides, or timed when it's on line, yet. Marks you made are kept. */
 const needsShaft = (s) => !s.shaft || (s.shaft.by !== 'you' && (!s.shaft.both || (s.shaft.none && !s.shaft.timed && s.view !== 'face')));
-/** The same, or the ball hasn't been looked for. */
-const needsClub = (s) => needsShaft(s) || (s.view !== 'face' && s.ball === undefined);
+/** The same, or the ball or the moment it left hasn't been looked for. */
+const needsClub = (s) => needsShaft(s) || (s.view !== 'face' && (s.ball === undefined || (s.ball && s.hit === undefined)));
 /** Saves where the club was seen on a swing, moves the takeaway to where the shaft is level, and works out the numbers again. */
 function applyClub(s, track, shaft, thumb) {
   s.shaft = shaft;
@@ -1776,14 +1776,24 @@ function applyClub(s, track, shaft, thumb) {
   if (shaft.by === 'you') s.corrected = { ...s.corrected, takeaway: true };
   s.pos = pos; Object.assign(s, remeasure(s, track)); s.box = E.swingBox(track, s.pos, s.width);
 }
-/** Looks for the club and the ball in a saved swing's video, whichever hasn't been. Resolves to [shaft or null, still, ball] or null. */
+/** Puts what was found in the video on the swing: the club, the ball and the moment it left. Returns true if anything changed. */
+function applyFound(s, track, [shaft, thumb, ball, hit, hitThumb]) {
+  if (ball !== undefined) s.ball = ball; if (hit !== undefined) s.hit = hit;
+  const pos = E.atHit(s.pos, hit, track.length, s.corrected), moved = pos.impact !== s.pos.impact; s.pos = pos;
+  if (moved && hitThumb) { s.thumbs = { ...s.thumbs, impact: hitThumb }; if (s.thumbAt) delete s.thumbAt.impact; }
+  if (shaft) applyClub(s, track, shaft, thumb); else if (ball || moved) { Object.assign(s, remeasure(s, track)); s.box = E.swingBox(track, s.pos, s.width); }
+  return !!ball || moved || Number.isFinite(shaft?.i);
+}
+/** Looks for the club, the ball and when it left in a saved swing's video, whichever hasn't been. Resolves to what applyFound takes, or null. */
 async function lookForClub(s, track, blob, live) {
   const c = await M.openClip(blob);
   try {
     const how = { view: s.view, hand: s.hand, heightIn: s.heightIn, stopped: () => !live() };
     const f = needsShaft(s) ? await M.findClub(c.video, track, s.pos, { ...how, slow: s.timing?.slow || 1, club: s.club || 'iron' }) : null; if (!live()) return null;
     const ball = s.view === 'face' ? undefined : s.ball ?? (await M.findBall(c.video, track, s.pos, how).catch(() => false));
-    return live() && (f || ball !== undefined) ? [f, f && Number.isFinite(f.i) ? await M.still(c.video, track[f.i].t) : null, ball] : null;
+    const hit = !ball ? undefined : s.hit !== undefined ? s.hit : await M.ballLeft(c.video, track, s.pos, ball, { ...how, realFps: s.realFps }).catch(() => null); if (!live()) return null;
+    const to = E.atHit(s.pos, hit, track.length, s.corrected).impact;
+    return f || ball !== undefined ? [f, f && Number.isFinite(f.i) ? await M.still(c.video, track[f.i].t) : null, ball, hit, to !== s.pos.impact ? await M.still(c.video, track[to].t) : null] : null;
   } finally { c.close(); }
 }
 const warmSwitch = (on, about) => `<button class="setrow switch" role="switch" id="warmup" aria-checked="${on}"><span>Warm-up<small>${about}</small></span><i></i></button>`;

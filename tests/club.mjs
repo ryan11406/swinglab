@@ -281,9 +281,10 @@ test('hands in the slot is judged from your own ball and setup, whatever your ba
     const loop = read(hand, { across: (t) => out(t) + bump(0.2, 0.86, -1.2)(t) }); assert.notEqual(loop('d-ott').status === 'good' && loop('d-slot').status === 'good', true); assert.ok(loop('d-slot').value > 3);
   }
 });
-test('your own way down starts at your top and joins the model’s by the time the lead arm is level', () => {
+test('your own way down runs from your top to the model’s impact, bending in a little', () => {
   const { frames, width } = simulate({ view: 'dtl', fps: 60, change: { across: bump(0.6, 1.0, -0.4) } }), r = E.analyze(frames, { view: 'dtl', hand: 'right', heightIn: 70, width, srcFps: 60, luma: 120 }), R = E.roles('right'), inch = (0.491 * 70) / E.legLength(r.track), m = modelFor({ ...r, view: 'dtl', hand: 'right', heightIn: 70 }, r.track), q = r.track[r.pos.top].p[R.LWr];
-  const off = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) * inch; assert.ok(off(m.own[0], q) < 5, `${off(m.own[0], q)}`); assert.ok(off(m.down[0], m.own[0]) > 1); for (const k of [16, 20, 24]) assert.ok(off(m.own[k], m.down[k]) < 0.6);
+  const off = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) * inch; assert.ok(off(m.own[0], q) < 5, `${off(m.own[0], q)}`); assert.ok(off(m.down[0], m.own[0]) > 1); assert.ok(off(m.own[24], m.down[24]) < 0.6, 'ends where the model’s hands are at impact');
+  const [a, b] = [m.own[0], m.own[24]], n = off(a, b), bend = m.own.map((p) => ((p[1] - a[1]) * (b[0] - a[0]) - (p[0] - a[0]) * (b[1] - a[1])) * inch * inch / n); assert.ok(Math.min(...bend) > -0.01 && Math.abs(Math.max(...bend) - 2.6) < 0.2, `bends in, never out: ${Math.max(...bend)}`);
 });
 
 test('the drawn hand path stays smooth and true when tracking is shaky or frames repeat', () => {
@@ -301,4 +302,11 @@ test('the drawn hand path stays smooth and true when tracking is shaky or frames
 test('the way down is nearly straight, bending in a little, never out', () => {
   const g = (t) => { const p = project(golferAt(t).wrL, 'dtl', 'right'); return [p[0] * 39.37, p[1] * 39.37]; }, a = g(TRUE_TIMES.top), b = g(TRUE_TIMES.impact);
   for (let t = 0.87; t < 1.09; t += 0.01) { const q = g(t), n = Math.hypot(b[0] - a[0], b[1] - a[1]), inside = -((q[0] - a[0]) * (b[1] - a[1]) - (q[1] - a[1]) * (b[0] - a[0])) / n; assert.ok(inside > -1 && inside < 3, `${t.toFixed(2)}: ${inside.toFixed(1)} in`); }
+});
+
+test('impact goes to where the ball left, unless you set it or there are too few frames to say', () => {
+  const pos = { address: 10, takeaway: 20, backswing: 30, top: 40, transition: 44, downswing: 50, impact: 60, follow: 66, finish: 90 };
+  assert.equal(E.atHit(pos, { i: 56, sure: true }, 100).impact, 56); assert.equal(E.atHit(pos, { i: 56, near: true }, 100).impact, 56);
+  assert.equal(E.atHit(pos, { i: 56 }, 100).impact, 57, 'slow video: between that frame and the next'); assert.equal(E.atHit(pos, { i: 60 }, 100).impact, 60);
+  for (const hit of [null, undefined, { i: 48, sure: true }, { i: 70, sure: true }]) assert.equal(E.atHit(pos, hit, 100), pos); assert.equal(E.atHit(pos, { i: 56, sure: true }, 100, { impact: true }), pos);
 });

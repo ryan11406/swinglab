@@ -1,6 +1,6 @@
 // Reading frames out of a video, and recording from the camera.
 import { startPose, restartPose, detect } from './pose.js';
-import { analyze, atShaft, measure, makeContext, findSwings, clamp, median, POSITIONS } from './engine.js';
+import { analyze, atShaft, measure, makeContext, findSwings, clamp, median, POSITIONS, atHit, legLength } from './engine.js';
 import { findShafts, shaftAtP2, levelTime, spotBall, VIEWPORT } from './clubfind.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -248,11 +248,12 @@ export async function analyzeClip(blob, { view, hand, heightIn, range, scan, sti
       step(0.98, 'Looking for the club');
       const shaft = await findClub(v, r.track, r.pos, { view, hand, heightIn, stopped, slow: r.timing?.slow || 1, club: opts.club }).catch(() => null); stop();
       if (view === 'dtl') { r.ball = await findBall(v, r.track, r.pos, { view, hand, heightIn, stopped }).catch(() => false); stop(); }
-      if (!shaft && r.ball) Object.assign(r, measure(r.track, r.pos, { ...opts, realFps: r.realFps, quality: r.problems, timing: r.timing, ball: r.ball }));
-      if (shaft) {
-        const pos = atShaft(r.pos, shaft, r.track.length);
-        Object.assign(r, { shaft, pos }, measure(r.track, pos, { ...opts, realFps: r.realFps, quality: r.problems, timing: r.timing, shaft, ball: r.ball || null }));
-        if (Number.isFinite(shaft.i)) thumbs.takeaway = await still(v, r.track[pos.takeaway].t);
+      if (r.ball) { r.hit = await ballLeft(v, r.track, r.pos, r.ball, { heightIn, realFps: r.realFps, stopped }).catch(() => null); stop(); }
+      if (shaft || r.ball) {
+        const pos = atHit(shaft ? atShaft(r.pos, shaft, r.track.length) : r.pos, r.hit, r.track.length), hitMoved = pos.impact !== r.pos.impact;
+        Object.assign(r, { shaft, pos }, measure(r.track, pos, { ...opts, realFps: r.realFps, quality: r.problems, timing: r.timing, shaft, ball: r.ball || null, corrected: r.hit?.sure ? { impact: true } : {} }));
+        if (hitMoved) thumbs.impact = await still(v, r.track[pos.impact].t);
+        if (Number.isFinite(shaft?.i)) thumbs.takeaway = await still(v, r.track[pos.takeaway].t);
       }
     }
     step(1, 'Done');
@@ -314,6 +315,31 @@ export async function findBall(v, track, pos, { view = 'dtl', hand = 'right', he
   const grab = async (list) => { const out = []; for (const i of list) { if (stopped()) return null; await seek(v, track[i].t); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#777'; g.fillRect(0, 0, cv.width, cv.height); g.setTransform(k, 0, 0, k, -x0 * k, -y0 * k); g.drawImage(v, 0, 0); out.push(g.getImageData(0, 0, cv.width, cv.height)); } return out; };
   const B = await grab(before), A = B && (await grab(after)); if (!A) return false;
   const q = spotBall(B, A, per); return q ? [(q[0] / k + x0) / H, (q[1] / k + y0) / H] : false;
+}
+
+/**
+ * When the ball left: the last frame it's still where it sat, or null when that isn't clear. Compares the spot with the
+ * ground around it, so a shadow moving over both doesn't matter, and jumps to the moment instead of reading every frame.
+ */
+export async function ballLeft(v, track, pos, ball, { heightIn = 70, realFps = 60, stopped = () => false } = {}) {
+  const H = v.videoHeight, L = legLength(track), pxIn = (H * L) / (0.491 * heightIn), per = 6, half = 2.2, cv = document.createElement('canvas'); if (!ball || !L) return null;
+  cv.width = cv.height = Math.round(half * 2 * per); const g = cv.getContext('2d', { willReadFrequently: true }), k = per / pxIn, n = cv.width, known = new Map(); g.imageSmoothingQuality = 'high';
+  const look = async (i) => {
+    if (known.has(i)) return known.get(i); if (stopped()) throw new Error('Stopped');
+    await seek(v, track[i].t); g.setTransform(k, 0, 0, k, -(ball[0] * H - half * pxIn) * k, -(ball[1] * H - half * pxIn) * k); g.drawImage(v, 0, 0);
+    const { data } = g.getImageData(0, 0, n, n), sum = [0, 0, 0, 0], rim = [0, 0, 0, 0];
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const d = Math.hypot(x + 0.5 - n / 2, y + 0.5 - n / 2) / per, to = d < 0.6 ? sum : d > 1.25 && d < 2 ? rim : null; if (to) { for (let c = 0; c < 3; c++) to[c] += data[(y * n + x) * 4 + c]; to[3]++; } }
+    const q = [0, 1, 2].map((c) => sum[c] / sum[3] - rim[c] / rim[3]); known.set(i, q); return q;
+  };
+  const some = async (a, b) => { const qs = []; for (let m = 0; m < 5; m++) qs.push(await look(Math.round(a + ((b - a) * m) / 4))); return [0, 1, 2].map((c) => median(qs.map((q) => q[c]))); };
+  const last = track.length - 1, there = await some(pos.backswing, pos.downswing), gone = await some(Math.min(pos.follow + 1, last), last), d = there.map((q, c) => q - gone[c]), size = d.reduce((s, q) => s + q * q, 0);
+  if (size < 15 ** 2) return null;
+  const on = async (i) => { const q = await look(i); return q.reduce((s, w, c) => s + (w - gone[c]) * d[c], 0) / size > 0.5; };
+  let a = pos.downswing, b = Math.min(pos.follow + 1, last); if (!(await on(a)) || (await on(b))) return null;
+  while (b - a > 1) { const m = (a + b) >> 1; if (await on(m)) a = m; else b = m; }
+  // The club can hide it for a frame, and flying turf can look like it. It has to be gone for three frames in a row.
+  for (let m = 1; m <= 3 && a + m < last; m++) if (await on(a + m)) { a += m; m = 0; if (a > pos.follow) return null; }
+  return { i: a, sure: realFps >= 100, near: realFps >= 50 };
 }
 
 /** A small picture of one moment. */

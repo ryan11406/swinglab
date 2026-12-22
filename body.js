@@ -25,7 +25,7 @@ export const KNOTS = {
   // tour players filmed down the line; with it level going back, they're on that line and over the balls
   // of the feet, where coaches look for them; the takeaway goes nearly straight back; and at impact they're level
   // with or slightly outside where they started, never inside it.
-  across: [0, 0.1, 0.38, 0.16, 0.28, 0.36, 0,       0,    0],
+  across: [0, 0.1, 0.38, 0.16, 0.23, 0.38, 0,       0,    0],
   club:   [2,   80,  165,  262,  254,  190,    0,  -85, -235],
   heel:   [0,    0,    0,    0,    0,  0.01, 0.04, 0.09, 0.2],
 };
