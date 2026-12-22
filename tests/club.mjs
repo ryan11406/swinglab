@@ -322,3 +322,9 @@ test('coming down, one hands check is listed: the slot with the ball, over the t
     assert.ok(swingNarrative({ view: 'dtl', results: m.results }).join(' ').length > 50);
   }
 });
+
+test('the downswing path is read as inside or outside, not plus or minus', () => {
+  const c = checkById['d-path'];
+  assert.deepEqual([-3, 0.1, 5].map((v) => formatValue(c, v).replace(/\u00a0/g, ' ')), ['3 in inside', '0 in', '5 in outside']);
+  assert.equal(formatRange(c).replace(/\u00a0/g, ' '), '11 in inside to 2 in outside');
+});

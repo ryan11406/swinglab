@@ -416,7 +416,7 @@ export const CHECKS = [
     lowDrills: d('mirror'), highDrills: d('chair'), draw: 'plumb-hip',
   },
   {
-    id: 'd-path', view: 'dtl', position: 'transition', label: 'Hands down vs. back', unit: 'in', range: [-11, 2], margin: 2, cap: 0.62, weight: 0.95, family: 'over-the-top', source: 'guide', joints: [HANDS],
+    id: 'd-path', view: 'dtl', position: 'transition', label: 'Downswing path', unit: 'in', io: true, range: [-11, 2], margin: 2, cap: 0.62, weight: 0.95, family: 'over-the-top', source: 'guide', joints: [HANDS],
     value: (c) => {
       // Compare the two paths at the same height, with the lead arm about level.
       const y = c.hands('downswing')[1];
@@ -424,10 +424,10 @@ export const CHECKS = [
       for (let i = c.pos.address; i <= c.pos.top; i++) { const g = Math.abs(c.hands(i)[1] - y); if (g < gap) { gap = g; best = i; } }
       return c.along(c.hands(best), c.hands('downswing'));
     },
-    about: 'Where your hands come down compared with where they went up, at the same height. Positive means they came down closer to the ball. This follows your hands, not the club.',
-    good: 'Your hands come down on or inside the path they went up.',
+    about: 'Whether your hands come down inside or outside the way they went up, compared at the same height. Inside is closer to your body, outside is closer to the ball. Well outside is over the top. It only compares you with your own backswing, so if your hands go out going back, coming down inside that can still be steep. This follows your hands, not the club.',
+    good: 'Your hands come down close to or inside the way they went up.',
     low: 'Your hands are dropping a long way behind you, which can leave the club stuck.',
-    high: 'Your hands are coming down outside the path they went up. That’s the classic over-the-top move, and it leads to pulls and slices.',
+    high: 'Your hands are coming down outside the way they went up. That’s the classic over-the-top move, and it leads to pulls and slices.',
     lowDrills: d('pumpDrill'), highDrills: d('headcover', 'backToTarget'), draw: 'hand-path',
   },
   {
@@ -537,9 +537,12 @@ export const CLUBS = { iron: 'Iron', driver: 'Driver' };
 export const checkById = Object.fromEntries(CHECKS.map((c) => [c.id, c]));
 
 /** "2 in", "36°", "1.4×". Rounded to what one camera can honestly claim. */
+/** Inches inside or outside, in words, for checks where a plus or minus wouldn't say much. */
+const inOut = (v) => { const r = Math.round(Math.abs(v) * 2) / 2; return `${r}\u00a0in${r ? (v > 0 ? ' outside' : ' inside') : ''}`; };
 export function formatValue(check, v) {
   if (check.unit === 'clock') return clock(v);
   if (check.aim) { const r = Math.round(Math.abs(v)); return r === 0 ? 'Square' : `${r}° ${v > 0 ? 'open' : 'closed'}`; }
+  if (check.io) return inOut(v);
   const sign = check.signed || check.unit === 'in' ? (v > 0.24 ? '+' : v < -0.24 ? '−' : '') : v < -0.5 ? '−' : '';
   const a = Math.abs(v);
   if (check.unit === 'in') { const r = Math.round(a * 2) / 2; return `${r ? sign : ''}${r}\u00a0in`; }
@@ -549,6 +552,7 @@ export function formatValue(check, v) {
 }
 export function formatRange(check) {
   if (check.unit === 'clock') return `${clock(check.range[0])} to ${clock(check.range[1])}`;
+  if (check.io) return `${inOut(check.range[0])} to ${inOut(check.range[1])}`;
   if (check.aim) return `within ${check.range[1]}° of parallel`;
   const n = (v) => (check.unit === '×' ? v.toFixed(1) : `${v < 0 ? '−' : ''}${Math.round(Math.abs(v) * (check.unit === 'in' ? 2 : 1)) / (check.unit === 'in' ? 2 : 1)}`);
   const u = check.unit === 'in' ? '\u00a0in' : check.unit; // no break before the unit
@@ -558,9 +562,9 @@ export function formatRange(check) {
 }
 const AT = { address: 'at address', takeaway: 'in the takeaway', backswing: 'in the backswing', top: 'at the top', transition: 'in transition', downswing: 'in the downswing', impact: 'at impact', follow: 'in the follow-through', finish: 'at the finish' };
 /** A check with where it's read: "Hip sway at the top". Not repeated when the name already says it, like "Takeaway path". */
-export const checkTitle = (check) => (check.unit === 'clock' || check.label.toLowerCase().startsWith(check.position) ? check.label : `${check.label} ${AT[check.position]}`);
+export const checkTitle = (check) => (check.unit === 'clock' || check.io || check.label.toLowerCase().startsWith(check.position) ? check.label : `${check.label} ${AT[check.position]}`);
 /** Which way a distance points, in words. */
 export function direction(check, v) {
-  if (check.unit !== 'in' || Math.abs(v) < 0.25) return '';
+  if (check.unit !== 'in' || check.io || Math.abs(v) < 0.25) return '';
   return check.view === 'face' ? (v > 0 ? 'toward the target' : 'away from the target') : v > 0 ? 'toward the ball' : 'away from the ball';
 }
