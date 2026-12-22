@@ -148,6 +148,27 @@ export function drawOverlay(ctx, o) {
     if (o.index > o.pos.top) strong(path(o.pos.top, Math.min(o.index, o.pos.impact)), c, 2.6);
     ring(hands(), c);
   }
+  if (d === 'chest-line') {
+    // The line up the middle of the chest, which from behind is the spine line, and how far the hands are past it.
+    const h = hip(), q = chest(), w = hands(), x0 = h[0] + ((q[0] - h[0]) * (w[1] - h[1])) / (q[1] - h[1] || 1e-6);
+    strong(extend(h, q, 0, 0.45), COLOR.chalk, 2.2); strong([[x0, w[1]], w], c, 3); ring(w, c);
+    label('Chest line', q[0] + 6 * u, q[1] - 22 * u, COLOR.chalk);
+  }
+  if (d === 'toe-line') {
+    // Straight up from where your toes were at setup.
+    const a = mid(P('LTo', A), P('TTo', A)), w = hands();
+    line([[a[0], a[1]], [a[0], w[1] - 0.05]], COLOR.club, 1.4, [4, 4], 0.95); strong([[a[0], w[1]], w], c, 3); ring(w, c);
+    label('Toe line', a[0] + 6 * u, (a[1] + w[1]) / 2, COLOR.club);
+  }
+  if (d === 'club-line' && o.shaft?.to) {
+    strong([o.shaft.from, o.shaft.to], c, 2.6); ring(o.shaft.to, c, 6); ring(hands(), c, 4);
+    label(o.shaft.by === 'you' ? 'Your mark' : 'Club', o.shaft.to[0] - 8 * u, o.shaft.to[1] + 20 * u, c);
+  }
+  if (d === 'lift') {
+    // From your hands at setup to your hands now, against the level they started from.
+    const a = hands(A), w = hands();
+    line([[a[0] - 0.09, a[1]], [a[0] + 0.09, a[1]]], COLOR.club, 1.4, [4, 4], 0.95); strong([a, w], c, 3); ring(w, c);
+  }
   if (d === 'pocket' && o.track && o.index > o.pos.top) {
     // From your hands at the top: the purple fan is the target direction for the "drop to your trail pocket" move
     // (the body's turn carries the hands a little toward the ball, so it isn't aimed at the hip joint itself),

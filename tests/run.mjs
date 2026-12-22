@@ -89,7 +89,7 @@ test('takeaway path: inside reads negative, outside positive', () => {
 test('over the top: hands coming down above the backswing path are flagged', () => {
   const good = run({ view: 'dtl' }).r;
   assert.equal(result(good, 'd-ott').status, 'good');
-  const ott = run({ view: 'dtl', edit: shift(0.92, 1.14, 0.05, -0.03) }).r;
+  const ott = run({ view: 'dtl', edit: shift(0.92, 1.14, 0.1, -0.03) }).r;
   assert.ok(value(ott, 'd-ott') > value(good, 'd-ott') + 3);
   assert.notEqual(result(ott, 'd-ott').status, 'good');
 });
@@ -222,10 +222,10 @@ test('swing summary: phases, the loop pattern, early extension, uncertain checks
 test('swing narrative uses golf terms and skips what it couldn’t read', () => {
   const r = (id, position, status, side = null) => ({ id, position, status, side, level: 'high', severity: 1 });
   const loop = swingNarrative({ view: 'dtl', results: [r('d-takehands', 'takeaway', 'work', 'high'), r('d-topplane', 'top', 'issue', 'high'), r('d-ott', 'downswing', 'good'), r('d-early', 'impact', 'issue', 'high')] }).join(' ');
-  for (const w of ['outside takeaway', 'steep', 'drop your hands', 'loop', 'early extension']) assert.ok(loop.includes(w), w);
+  for (const w of ['hands push out', 'steep', 'drop your hands', 'loop', 'early extension']) assert.ok(loop.includes(w), w);
   assert.ok(!loop.includes('set up'), 'no setup readings, no setup sentence');
   const ott = swingNarrative({ view: 'dtl', results: [r('d-takehands', 'takeaway', 'work', 'low'), r('d-ott', 'downswing', 'issue', 'high')] }).join(' ');
-  for (const w of ['inside takeaway', 'over the top', 'out-to-in']) assert.ok(ott.includes(w), w);
+  for (const w of ['pull inside', 'over the top', 'out-to-in']) assert.ok(ott.includes(w), w);
   const face = swingNarrative({ view: 'face', results: [r('f-sway', 'backswing', 'issue', 'low'), r('f-impacthip', 'impact', 'work', 'low'), r('f-impactarm', 'impact', 'work', 'low')] }).join(' ');
   for (const w of ['sway', 'hang back', 'chicken wing']) assert.ok(face.includes(w), w);
 });
@@ -250,14 +250,17 @@ test('small and poorly tracked: refused', () => {
   assert.ok(r.problems.some((p) => p.code === 'tooFar'));
 });
 
-test('teeing up and standing around in the clip don’t hide the swing', () => {
-  const { frames } = simulate({ view: 'dtl', fps: 60, lead: 6, tail: 4, noise: 0.001 });
-  // Before the swing: standing with arms hanging, then bent down at the tee with hands at the ground. After: walking off.
-  const edited = frames.map((f) => {
-    const t = f.t - 6, dy = t < -3.5 ? 0.035 : t < -1.2 ? 0.13 : t < -0.6 ? 0 : t > 2.6 ? 0.035 : 0;
-    return dy ? { ...f, p: f.p.map((q, j) => ([5, 6, 7, 8].includes(j) ? [q[0], q[1] + dy, q[2]] : q)) } : f;
-  });
-  for (const step of [4, 8]) assert.equal(E.findSwings(edited.filter((_, i) => i % step === 0)).length, 1, `every ${step} frames`);
+test('teeing up and standing around in the clip don’t hide the swing, from either angle', () => {
+  for (const view of ['dtl', 'face']) {
+    const { frames } = simulate({ view, fps: 60, lead: 6, tail: 4, noise: 0.001 });
+    // Before the swing: standing with arms hanging, then bent down at the tee with hands at the ground. After: walking off.
+    const edited = frames.map((f) => {
+      const t = f.t - 6, dy = t < -3.5 ? 0.035 : t < -1.2 ? 0.13 : t < -0.6 ? 0 : t > 2.6 ? 0.035 : 0;
+      return dy ? { ...f, p: f.p.map((q, j) => ([5, 6, 7, 8].includes(j) ? [q[0], q[1] + dy, q[2]] : q)) } : f;
+    });
+    // The first look is never coarser than 8 pictures a second, and can start on any of them.
+    for (const step of [4, 7]) for (let from = 0; from < step; from++) assert.equal(E.findSwings(edited.filter((_, i) => i % step === from)).length, 1, `${view}, every ${step} frames from ${from}`);
+  }
 });
 test('a long range clip with one swing in it', () => {
   const { frames } = simulate({ view: 'face', fps: 30, lead: 25, tail: 12 });

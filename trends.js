@@ -4,7 +4,7 @@
 // each check's target range, not just whether a number went up or down.
 
 import { CHECKS, checkById, checkFor } from './checks.js';
-import { median, POSITIONS } from './engine.js';
+import { median, POSITIONS, NEW } from './engine.js';
 
 const DAY = 864e5;
 export const dayKey = (ms) => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
@@ -15,11 +15,11 @@ export function offTarget(check, v) {
   return v < lo ? lo - v : v > hi ? v - hi : 0;
 }
 
-const sure = (s, id) => s.results.find((r) => r.id === id && r.level !== 'low');
+const sure = (s, id, all) => s.results.find((r) => r.id === id && r.level !== 'low' && (all || !r.unseen));
 
-/** One check's readings, oldest first: [{ date, value, status }]. */
-export function readings(swings, id) {
-  return swings.map((s) => ({ s, r: sure(s, id) })).filter((x) => x.r).sort((a, b) => a.s.date - b.s.date)
+/** One check's readings, oldest first: [{ date, value, status }]. all: also swings where it was looked for and not found. */
+export function readings(swings, id, all = false) {
+  return swings.map((s) => ({ s, r: sure(s, id, all) })).filter((x) => x.r).sort((a, b) => a.s.date - b.s.date)
     .map(({ s, r }) => ({ date: s.date, value: r.value, status: r.status, id: s.id }));
 }
 
@@ -100,6 +100,19 @@ export function tempoByDay(swings) {
 
 export const checkName = (id) => checkById[id]?.label || id;
 
+/** The swings that count toward trends and misses: not warm-ups, drills or a tour player's. */
+export const counted = (swings) => swings.filter((s) => !s.warmup && !s.tour);
+
+/**
+ * The swing to hold others up against, for one angle, club and hand: the one you marked, or else the shot you tagged good
+ * with the fewest and smallest misses. Null when there isn't one yet.
+ */
+export function bestSwing(swings, { view, club = 'iron', hand = 'right', not = null } = {}) {
+  const mine = ofClub(swings, club).filter((s) => s.view === view && s.hand === hand && s.id !== not && !s.tour && !s.drill);
+  const off = (s) => s.results.reduce((n, r) => n + (r.level === 'low' || r.quiet ? 0 : Math.min(r.severity, 2.5)), 0);
+  return mine.find((s) => s.best) || mine.filter((s) => s.shot === 'good').sort((a, b) => off(a) - off(b) || b.date - a.date)[0] || null;
+}
+
 /** One club's swings. Swings from before the club was recorded count as iron. */
 export const ofClub = (swings, club) => swings.filter((s) => (s.club || 'iron') === club);
 
@@ -130,7 +143,7 @@ export function focus(swings, { club = 'iron', days = 30, max = 60, min = 3, top
     rows.push({
       id: c.id, family: c.family, n: rs.length, misses: miss.length, issues: miss.filter((x) => x.r.status === 'issue').length,
       rate, severity, side, typical: median(same.map((x) => x.r.value)),
-      score: rate * severity * c.weight * (1.16 - 0.02 * POSITIONS.indexOf(c.position)),
+      score: rate * severity * c.weight * (c.trial ? NEW : 1) * (1.16 - 0.02 * POSITIONS.indexOf(c.position)),
       trend: shift >= 0.2 ? 'better' : shift <= -0.2 ? 'worse' : null,
       example: same[0].s.id, // the most recent swing that shows it
     });
@@ -146,7 +159,7 @@ export function focus(swings, { club = 'iron', days = 30, max = 60, min = 3, top
  */
 export function before(all, session, id, { days = 30, min = 5 } = {}) {
   const one = session[0], start = Math.min(...session.map((s) => s.date)), ids = new Set(session.map((s) => s.id));
-  const rs = readings(ofClub(all, one.club || 'iron').filter((s) => !ids.has(s.id) && s.view === one.view && s.date < start && s.date >= start - days * DAY), id);
+  const rs = readings(ofClub(all, one.club || 'iron').filter((s) => !ids.has(s.id) && s.view === one.view && s.date < start && s.date >= start - days * DAY), id, true);
   return rs.length >= min ? { n: rs.length, misses: rs.filter((r) => r.status !== 'good').length } : null;
 }
 

@@ -9,9 +9,9 @@ import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
-import { spokenCall, SetupWatcher } from './coach.js';
+import { spokenCall, SetupWatcher, CUES, TOPICS, drillResult, drillStep, framing, phoneTilt, FramingHelp } from './coach.js';
 
-const VERSION = '1.27';
+const VERSION = '1.28';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -45,7 +45,21 @@ const sound = {
 };
 // The voice: one short cue after each live swing, and one setup call before it.
 const voiceOn = () => S.settings.read().voice !== false && M.voice.supported;
-const callFor = (swing, told = []) => spokenCall(swing, { told, body: S.settings.read().voiceBody === true, max: S.settings.read().voiceOne ? 1 : 3 });
+const callFor = (swing, told = []) => { const s = S.settings.read(); return spokenCall(swing, { told, body: s.voiceBody === true, fresh: s.voiceNew === true, mute: s.mute || [], max: s.voiceOne ? 1 : 3 }); };
+const RATES = { slow: ['Slower', 0.8], normal: ['Normal', 1], fast: ['Faster', 1.2] }, VOLUMES = { low: ['Quiet', 0.4], mid: ['Medium', 0.7], full: ['Full', 1] };
+/** Applies the screen and voice choices from Settings. */
+function applyPrefs() {
+  const s = S.settings.read();
+  M.voice.rate = (RATES[s.voiceRate] || RATES.normal)[1]; M.voice.volume = (VOLUMES[s.voiceVolume] || VOLUMES.full)[1];
+  document.documentElement.classList.toggle('outdoor', s.outdoor === true);
+}
+// Repeats what was said about a swing.
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-say]'); if (!b) return;
+  if (!(await M.voice.say(b.dataset.say))) toast('The voice didn’t play. Check the silent switch and volume');
+});
+/** A reading that isn't solid gets one plain word. Everything else needs no label. */
+const rough = (r) => (r.level === 'low' || r.shaky ? '<span class="rough">Rough</span> ' : '');
 /** Starts the sounds and the voice. Call straight from a tap: iPhones allow neither without one. */
 const unlockAudio = () => { M.unlockSound(); if (voiceOn()) M.voice.unlock(); };
 /** Good and Bad buttons for a shot. Tap the lit one again to clear it. */
@@ -91,6 +105,7 @@ async function upgradeSwings() {
 function focusCard(swings) {
   const f = S.settings.read().focus, c0 = f && checkById[f];
   if (!c0) return '';
+  swings = T.counted(swings);
   const pts = swings.map((s) => ({ s, r: s.results.find((m) => m.id === f && m.level !== 'low') })).filter((x) => x.r).slice(0, 10).reverse();
   const c = checkFor(f, pts[pts.length - 1]?.s.club), good = pts.filter((x) => x.r.status === 'good').length;
   return `<h2>Your focus</h2><button class="next" data-go="trends" data-arg='${JSON.stringify({ view: c.view, metric: f, club: pts[pts.length - 1]?.s.club || 'iron' })}'>
@@ -109,16 +124,23 @@ function focusRow(s) {
 // The written summary at the bottom of a swing's results.
 function storyHTML(s) {
   const st = swingStory(s), story = swingNarrative(s);
-  return `<h2>Swing summary</h2>
+  return `<details class="keybox adv sum"><summary>Swing summary</summary>
     ${story.length ? story.map((t) => `<p style="margin-top:10px">${t}</p>`).join('') : `<p class="lede">${st.headline}</p>`}
-    ${st.first ? `<p style="margin-top:12px"><strong>Start here:</strong> ${st.first.label.toLowerCase()}${st.first.drill ? `, with the ${st.first.drill} drill` : ''}. Tap How to fix it above for the picture and steps.</p>` : ''}
     ${s.view === 'dtl' && story.length ? '<p class="mute small" style="margin-top:8px">Path words (over the top, in-to-out) come from your hands. SwingLab can’t see the clubhead, so treat them as what your hands point to.</p>' : ''}
     <details class="keybox" style="margin-top:12px"><summary>Check by check</summary><p class="mute small" style="margin-top:4px">${st.headline}</p>
     ${st.phases.map((p) => `<h3 style="margin-top:16px">${p.title}</h3>
       ${p.good.length ? `<p style="margin-top:4px"><span class="t-good">Working:</span> ${p.good.join(', ')}.</p>` : ''}
       ${p.bad.map((t) => `<p style="margin-top:4px"><span class="t-work">Off:</span> ${t}</p>`).join('')}`).join('')}
     </details>
-    ${st.unsure ? `<p class="mute small" style="margin-top:12px">${st.unsure} ${st.unsure === 1 ? 'check was' : 'checks were'} too uncertain to judge and ${st.unsure === 1 ? 'is' : 'are'} left out.</p>` : ''}`;
+    ${st.unsure ? `<p class="mute small" style="margin-top:12px">${st.unsure} ${st.unsure === 1 ? 'check was' : 'checks were'} too uncertain to judge and ${st.unsure === 1 ? 'is' : 'are'} left out.</p>` : ''}</details>`;
+}
+/** The one thing to fix first, at the top of a swing's results. */
+function startHere(s) {
+  const st = swingStory(s), id = s.priorities[0], c = id && checkFor(id, s.club), r = c && s.results.find((m) => m.id === id);
+  if (!r) return `<div class="card"><p>${st.headline}</p></div>`;
+  const say = !s.tour && voiceOn() && callFor(s).text;
+  return `<div class="card start"><p class="mute small">Start here</p><h3>${CUES[id]?.[r.side] || checkTitle(c)}</h3><p>${CUES[id]?.[r.side] ? `Your biggest miss: ${lower(checkTitle(c))}` : 'Your biggest miss on this swing'}${st.first?.drill ? `. Try the ${lower(st.first.drill)} drill` : ''}.</p>
+    <div class="pairs"><button class="second" data-go="drill" data-arg='${JSON.stringify({ id, side: r.side, club: s.club || 'iron' })}'>Practice it</button>${say ? `<button class="second" data-say="${esc(say)}">Say it again</button>` : ''}</div></div>`;
 }
 const verdict = (c, r) => (r.status === 'good' ? c.good : r.side === 'low' ? c.low : c.high);
 const drillsFor = (c, r) => (r.status === 'good' ? [] : r.side === 'low' ? c.lowDrills : c.highDrills);
@@ -191,6 +213,7 @@ function openCheck(id) {
     <p class="mute small">${why(c, r)}</p>
     <p class="mute small" style="margin-top:8px">${c.source === 'tour' ? 'The target comes from published tour-player data, widened to allow for camera error.' : 'The target is a common coaching guideline, not measured tour data.'}</p>
     ${here.name === 'timeline' ? '' : `<button class="second" style="margin-top:20px" id="see">${icon('film')}See it on the video</button>`}
+    ${r.status !== 'good' && !low && !swingNow.tour ? `<button class="second" style="margin-top:12px" data-go="drill" data-arg='${JSON.stringify({ id, side: r.side, club: swingNow.club || 'iron' })}'>Practice it with a streak</button>` : ''}
     <button class="text" style="margin-top:10px" id="pin">${S.settings.read().focus === id ? 'Stop focusing on this' : 'Make this my focus'}</button>
     <p class="mute small" style="margin-top:2px">Your focus is shown first on Home, on each swing and on the timeline.</p>`);
   $('#pin', sheet).addEventListener('click', () => {
@@ -205,6 +228,7 @@ function why(c, r) {
   if (c.estimate) out.push('One camera can’t see depth, so this is worked out from an estimated 3D pose.');
   if (c.needsRate && swingNow.realFps < c.needsRate) out.push('This moves too fast for this video’s frame rate. Film in Slo-mo to get a better reading.');
   else if (['transition', 'downswing', 'impact', 'follow'].includes(c.position)) out.push(c.position === 'impact' ? 'Impact is estimated from your hands, because the ball isn’t tracked.' : 'This part of the swing is fast, so a frame either way changes the number.');
+  if (c.trial) out.push('This check is new and hasn’t been tested against a tour player’s swing on your phone, so treat it as a hint.');
   if (r.shaky) out.push('This one is borderline: reading the swing a frame earlier or later changes the answer, so it’s never spoken.');
   if (r.conf < c.cap * 0.7 && !c.needsRate) out.push('Some joints were hard to see in this frame.');
   return out.join(' ') || 'The joints are clear and this part of the swing is slow enough to measure well.';
@@ -239,11 +263,12 @@ const SCREENS = {
 
   async home(_, live) {
     await upgradeSwings();
-    const [swings, jobs, heavy] = await Promise.all([S.listSwings(), S.listJobs().catch(() => []), Pose.heavyReady()]), last = swings[0];
+    const [swings, jobs, heavy] = await Promise.all([S.listSwings(), S.listJobs().catch(() => []), Pose.heavyReady()]), last = swings.find((q) => !q.tour && !q.warmup);
     if (!live()) return;
+    const real = T.counted(swings);
     const p = last?.priorities[0], c = p && checkFor(p, last.club), r = p && last.results.find((m) => m.id === p), prefs = S.settings.read();
     const offer = !heavy && !prefs.accuracyAsked && swings.length > 0;
-    const fz = last ? T.focus(swings, { club: last.club || 'iron' }) : { items: [] }, top = fz.items[0];
+    const fz = last ? T.focus(real, { club: last.club || 'iron' }) : { items: [] }, top = fz.items[0];
     const again = prefs.last && VIEW[prefs.last.view] && prefs.last, how = again && { session: 'Start a hands-free session', live: 'Film a swing', upload: 'Upload videos' }[again.mode];
     app.innerHTML = `
       <div class="hero ${swings.length ? 'brief' : ''}"><h1>SwingLab</h1>${heroArt()}</div>
@@ -256,10 +281,10 @@ const SCREENS = {
       ${focusCard(swings)}
       ${top ? `<h2>Your biggest misses</h2>${fz.items.map((it, k) => { const q = checkFor(it.id, last.club); return `<button class="next" data-go="focus" data-arg='${JSON.stringify({ club: last.club || 'iron' })}'><strong>${k + 1}. ${checkTitle(q)}</strong><strong class="t-${it.issues * 2 >= it.misses ? 'issue' : 'work'}">${it.misses}/${it.n}</strong><span class="p">Missed in ${it.misses} of ${it.n} ${VIEW[q.view].toLowerCase()} swings, usually ${formatValue(q, it.typical)}${direction(q, it.typical) ? ` ${direction(q, it.typical)}` : ''}</span></button>`; }).join('')}
         <div class="stack" style="margin-top:6px"><button class="second" data-go="focus" data-arg='${JSON.stringify({ club: last.club || 'iron' })}'>See drills for these</button></div>` : c ? `<h2>Work on this next</h2><button class="next" data-go="results" data-arg='${JSON.stringify({ id: last.id })}'><strong>${checkTitle(c)}</strong><strong class="t-${r.status}">${formatValue(c, r.value)}</strong><span class="p">${verdict(c, r)}</span></button>` : ''}
-      ${swings.length ? `<h2>Recent</h2>${groupedRows(swings, 4)}` : `<h2>Two camera angles, two sets of checks</h2><p class="mute">Face-on shows sway, weight shift and head movement. Down the line shows posture, early extension and hand path. Film both to get the full picture.</p>`}`;
+      ${swings.length ? `<h2>Recent</h2>${groupedRows(swings.filter((q) => !q.tour), 4)}` : `<h2>Two camera angles, two sets of checks</h2><p class="mute">Face-on shows sway, weight shift and head movement. Down the line shows posture, early extension and hand path. Film both to get the full picture.</p>`}`;
     $('#resume')?.addEventListener('click', () => {
       M.unlockSound();
-      go('batch', { items: jobs.map((j) => ({ file: j.file, name: j.name, view: j.view, source: j.source, batch: j.batch, stick: j.stick, club: j.club, range: j.range, created: j.created, jobId: j.id })), autostart: true });
+      go('batch', { items: jobs.map((j) => ({ file: j.file, name: j.name, view: j.view, source: j.source, batch: j.batch, stick: j.stick, club: j.club, warmup: j.warmup, drill: j.drill, who: j.who, range: j.range, created: j.created, jobId: j.id })), autostart: true });
     });
     $('#drop')?.addEventListener('click', async () => { for (const j of jobs) dropJob(j.id); await S.clearJobs().catch(() => {}); go('home', {}, { keep: false }); });
     $('#later')?.addEventListener('click', () => { S.settings.write({ accuracyAsked: true }); go('home', {}, { keep: false }); });
@@ -308,7 +333,7 @@ const SCREENS = {
     });
   },
 
-  async trim({ view, file }, live) {
+  async trim({ view, file, tour = null }, live) {
     app.innerHTML = `${bar('Choose the swing')}<p class="mute">Opening the video</p>`;
     let clip;
     try { clip = await M.openClip(file); } catch (e) {
@@ -342,7 +367,7 @@ const SCREENS = {
       k.addEventListener('keydown', (e) => { const d = { ArrowLeft: -0.1, ArrowRight: 0.1 }[e.key]; if (d) set(i, r[i] + d); });
     });
     paint();
-    const start = (range) => { M.unlockSound(); go('working', { view, file, range, source: 'upload', scan }, { keep: false }); };
+    const start = (range) => { M.unlockSound(); go('working', { view, file, range, source: 'upload', scan, tour }, { keep: false }); };
     $('#ok').addEventListener('click', () => start([...r]));
 
     // Find the swing, or swings, and trim to it.
@@ -366,30 +391,35 @@ const SCREENS = {
       : `<p class="small t-good" style="margin-top:12px">Found ${sw.length} swings in this video.</p><div class="choice">${sw.map((_, k) => `<button data-k="${k}">Swing ${k + 1}</button>`).join('')}</div>`;
     $$('#found [data-k]').forEach((b) => b.addEventListener('click', () => pick(+b.dataset.k)));
     pick(sw.length - 1);
-    if (sw.length > 1) {
+    if (sw.length > 1 && !tour) {
       const all = $('#all'); all.hidden = false; all.textContent = `Analyze all ${sw.length} swings`;
       all.addEventListener('click', () => { M.unlockSound(); go('batch', { view, items: [{ file, name: file.name || 'Video', scan }], autostart: true }, { keep: false }); });
     }
   },
 
   // session: hands-free. Every swing is captured, analyzed and saved without touching the phone, all in one session.
-  async live({ view, session = false }) {
+  // drill: { id, side, club }. A session that counts how many in a row are on target for one check.
+  async live({ view, session = false, drill = null }) {
+    session ||= !!drill;
     const prefs = S.settings.read(), hand = prefs.hand, club = prefs.club || 'iron', batch = session ? newId() : null, kept = [];
-    let skipped = 0, lastNote = '', shots = 0;
-    S.settings.write({ last: { view, mode: session ? 'session' : 'live' } });
+    let skipped = 0, lastNote = '', shots = 0, warm = false, streak = 0;
+    const best = () => S.settings.read().streaks?.[drill.id] || 0;
+    if (!drill) S.settings.write({ last: { view, mode: session ? 'session' : 'live' } });
     app.className = 'full';
     const box0 = () => $('.cam');
     app.innerHTML = `<div class="cam"><video playsinline muted></video><div class="guide">${guide(view, hand)}</div>
       <div class="headline">${session ? '<button id="end" aria-label="End the session" style="font-weight:700;padding:0 10px">Done</button>' : `<button data-back aria-label="Close camera">${icon('close')}</button>`}<p class="say" role="status">Starting the camera</p><button id="flip" aria-label="Switch camera">${icon('flip')}</button></div>
-      ${view === 'dtl' ? '<canvas class="stickview" aria-hidden="true"></canvas><button id="stk" class="stickchip" aria-pressed="false">Stick: off</button>' : ''}
-      <div class="foot"><span id="rate"></span><button class="rec" aria-label="Record by hand" disabled><i></i></button><span id="tally">${session ? 'Hands-free session' : 'Auto-detect is on'}</span></div>
+      ${view === 'dtl' ? '<canvas class="stickview" aria-hidden="true"></canvas>' : ''}
+      <div class="camchips">${view === 'dtl' ? '<button id="stk" class="stickchip" aria-pressed="false">Stick: off</button>' : ''}${drill ? '' : '<button id="warm" class="stickchip" aria-pressed="false">Warm-up: off</button>'}</div>
+      ${drill ? `<div class="streak" role="status"><b>0</b><span>in a row<br>${esc(lower(checkTitle(checkById[drill.id])))}</span></div>` : ''}
+      <div class="foot"><span id="rate"></span><button class="rec" aria-label="Record by hand" disabled><i></i></button><span id="tally">${drill ? `Best: ${best()}` : session ? 'Hands-free session' : 'Auto-detect is on'}</span></div>
       ${session ? '<div class="lastshot" hidden></div>' : ''}</div>`;
     if (session) box0().classList.add('session');
     let liveStick = null, marking = false, liveHorizon = null; // an alignment stick, marked on the live picture
     const box = $('.cam'), video = $('video', box), say = $('.say'), rec = $('.rec'), cam = new M.Camera(video);
     let on = true, manual = false, facing = 'environment', lock, raf;
     const tell = (a, b = '') => { const html = `${a}${b ? `<small>${b}</small>` : ''}`; if (say.dataset.t !== html) { say.dataset.t = html; say.innerHTML = html; } };
-    leave = () => { on = false; cancelAnimationFrame(raf); cam.close(); lock?.release?.(); M.voice.stop(); };
+    leave = () => { on = false; removeEventListener('devicemotion', feel); cancelAnimationFrame(raf); cam.close(); lock?.release?.(); M.voice.stop(); };
     unlockAudio();
     // iPhones can pause the camera picture while the phone is talking. Start it again straight away.
     const wake = () => { if (on && cam.stream && video.paused) video.play().catch(() => {}); };
@@ -397,9 +427,16 @@ const SCREENS = {
     const speak = async (text) => { if (!voiceOn()) return false; const heard = await M.voice.say(text); wake(); if (on && !heard && !M.voice.unlocked) toast('Tap the screen once to turn the voice back on'); return heard; };
     // Any tap brings the sound and voice back after a trip to another app.
     box.addEventListener('click', () => { if (voiceOn() && !M.voice.unlocked) unlockAudio(); });
-    const setup = new SetupWatcher({ view, hand, heightIn: prefs.heightIn, club });
+    const setup = new SetupWatcher({ view, hand, heightIn: prefs.heightIn, club, mute: prefs.mute || [] });
     let told = [], analyzing = null, last1 = null; // last1: the last swing, for tagging, discarding and undo
     navigator.wakeLock?.request('screen').then((l) => { if (on) lock = l; else l.release(); }).catch(() => {});
+    // How the phone is standing. iPhones ask for motion access, and only straight from a tap.
+    let gravity = null; const helper = prefs.framing === false || !voiceOn() ? null : new FramingHelp();
+    const feel = (e) => { gravity = e.accelerationIncludingGravity; };
+    if (prefs.tilt && helper && window.DeviceMotionEvent) {
+      const ask = DeviceMotionEvent.requestPermission ? DeviceMotionEvent.requestPermission().catch(() => 'denied') : Promise.resolve('granted');
+      ask.then((a) => { if (on && a === 'granted') addEventListener('devicemotion', feel); });
+    }
     const start = async () => {
       try { await cam.open(facing); } catch (e) {
         if (!on) return;
@@ -415,7 +452,7 @@ const SCREENS = {
     await start();
     if (!on || !cam.stream) return;
     let paused = false, watch = null, state = '';
-    const tally = () => { if (session) $('#tally').textContent = `${kept.length} saved${skipped ? `, ${skipped} skipped` : ''}${lastNote ? ` · ${lastNote}` : ''}`; };
+    const tally = () => { if (drill) $('#tally').textContent = `Best: ${best()}`; else if (session) $('#tally').textContent = `${kept.length} saved${skipped ? `, ${skipped} skipped` : ''}${lastNote ? ` · ${lastNote}` : ''}`; };
     // In a session the camera stays up: analyze this swing while you tee up the next, then watch again.
     const look = (s) => { box.className = `cam live-${s}${session ? ' session' : ''}`; };
     const card = $('.lastshot');
@@ -427,18 +464,19 @@ const SCREENS = {
       const { n, swing, state } = last1;
       card.innerHTML = state === 'gone' ? `<p>Swing ${n} discarded</p><button class="toss" data-undo>Undo</button>`
         : state === 'working' ? `<p>Analyzing swing ${n}</p><button class="toss" data-toss>Discard this swing</button>`
-        : `<p>Swing ${n}${last1.note ? `: ${esc(last1.note)}` : ''}</p>${last1.more || ''}${shotButtons(swing)}<button class="toss" data-toss>Discard last swing</button>`;
+        : `<p>Swing ${n}${last1.note ? `: ${esc(last1.note)}` : ''}</p>${last1.more || ''}${last1.said ? `<button class="again" data-say="${esc(last1.said)}">Say it again</button>` : ''}${drill ? '' : shotButtons(swing)}<button class="toss" data-toss>Discard last swing</button>`;
       $('[data-shot-id]', card)?.addEventListener('shot', (e) => { swing.shot = e.detail; });
       $('[data-toss]', card)?.addEventListener('click', toss);
       $('[data-undo]', card)?.addEventListener('click', undo);
     };
+    const recount = (l, k) => { if (drill && l.streak) { streak = l.streak[k]; $('.streak b').textContent = streak; } }; // discarding a swing undoes what it did to the streak
     const toss = async () => {
       const l = last1; if (!l || l.state === 'gone') return;
       M.voice.stop();
       if (l.state === 'working') { l.state = 'gone'; analyzing.off = true; paintLast(); return; } // the analysis stops at its next frame
       l.state = 'gone'; paintLast();
       try { await S.deleteSwing(l.swing.id); } catch { l.state = 'saved'; paintLast(); return toast('That didn’t work. Try again.'); }
-      kept.splice(kept.indexOf(l.swing.id), 1); lastNote = ''; tally();
+      kept.splice(kept.indexOf(l.swing.id), 1); lastNote = ''; tally(); recount(l, 0);
     };
     const undo = async () => {
       const l = last1; if (!l || l.state !== 'gone') return;
@@ -449,7 +487,7 @@ const SCREENS = {
       }
       l.state = 'saved'; paintLast();
       if (!(await storeSwing(l.swing, l.track, l.blob).then(() => true, () => false))) { l.state = 'gone'; paintLast(); return toast('That didn’t work. Try again.'); }
-      kept.push(l.swing.id); tally(); toast(`Swing ${l.n} is back`);
+      kept.push(l.swing.id); tally(); recount(l, 1); toast(`Swing ${l.n} is back`);
     };
     const another = async (blob, again = 0) => {
       const n = again || ++shots, mine = analyzing = { off: false }, before = told;
@@ -457,20 +495,20 @@ const SCREENS = {
       last1 = { n, blob, state: 'working', swing: null }; const l = last1; paintLast();
       paused = true; rec.disabled = true; look('settle');
       tell(`Analyzing swing ${n}`, 'Set up your next ball');
-      const job = { id: newId(), file: blob, name: `Session swing ${n}`, view, source: 'live', batch, stick: liveStick, club, range: null, created: Date.now() };
+      const job = { id: newId(), file: blob, name: `Session swing ${n}`, view, source: 'live', batch, stick: liveStick, club, warmup: warm, drill: drill?.id || null, range: null, created: Date.now() };
       S.putJob(job).catch(() => {});
       try {
         const model = await accuracy();
         const res = await M.analyzeClip(blob, { live: true, view, hand, heightIn: prefs.heightIn, stick: liveStick, club, model, stopped: () => !on || mine.off, step: (f) => { if (on && !mine.off) tell(`Analyzing swing ${n}`, `${Math.round(f * 100)}% · set up your next ball`); } });
         if (!on) { if (mine.off) dropJob(job.id); return; }
         if (res.ok) {
-          const swing = makeSwing(res, { view, source: 'live', prefs, batch, model });
+          const swing = makeSwing(res, { view, source: 'live', prefs, batch, model, warmup: job.warmup, drill: job.drill });
           await storeSwing(swing, res.track, blob);
           if (mine.off) await S.deleteSwing(swing.id); // discarded in the last moment
           else {
             kept.push(swing.id); sound.done(); lastNote = '';
-            const call = callFor(swing, before), p = res.priorities[0];
-            Object.assign(l, { swing, track: res.track, state: 'saved', note: call.text || (p ? checkById[p].label.toLowerCase() : 'nothing stood out'), more: shotNotes(swing, call.held) }); paintLast();
+            const was = streak, call = drill ? step(swing) : callFor(swing, before), p = res.priorities[0]; l.streak = [was, streak];
+            Object.assign(l, { swing, track: res.track, state: 'saved', said: voiceOn() && call.text, note: call.note || call.text || (p ? checkById[p].label.toLowerCase() : 'nothing stood out'), more: drill ? call.more : shotNotes(swing, call.held) }); paintLast();
             if (call.text) setTimeout(() => { if (on && last1 === l && l.state === 'saved' && state !== 'swing') speak(call.text); }, sound.on() ? 650 : 0); // after the chime
           }
         } else if (!mine.off) { skipped++; sound.fail(); last1 = null; paintLast(); lastNote = `last: ${(res.problems.find((q) => q.blocking)?.title || 'not usable').toLowerCase()}`; }
@@ -484,7 +522,15 @@ const SCREENS = {
       told = []; setup.reset();
       watch?.reset(); state = ''; cam.roll(); rec.disabled = false; paused = false; ended();
     };
-    const finish = (blob) => (session ? another(blob) : go('working', { view, file: blob, source: 'live', stick: liveStick, club, told }, { keep: false }));
+    // One swing in a drill: only the drill's check counts.
+    const step = (swing) => {
+      const c = checkFor(drill.id, club), r = swing.results.find((m) => m.id === drill.id), kind = drillResult(swing.results, drill.id, club), out = drillStep(streak, kind, { id: drill.id, side: r?.side });
+      streak = out.streak; $('.streak b').textContent = streak;
+      if (streak > best()) S.settings.write({ streaks: { ...S.settings.read().streaks, [drill.id]: streak } });
+      return { text: out.text, note: { hit: 'on target', miss: 'missed', close: 'close, streak kept', unsure: 'couldn’t be sure, streak kept' }[kind], more: r ? `<p class="extra"><b class="t-${r.level === 'low' ? 'unsure' : r.status}">${formatValue(c, r.value)}</b>, target ${formatRange(c)}</p>` : '' };
+    };
+    const finish = (blob) => (session ? another(blob) : go('working', { view, file: blob, source: 'live', stick: liveStick, club, told, warmup: warm }, { keep: false }));
+    $('#warm')?.addEventListener('click', (e) => { warm = !warm; const b = e.currentTarget; b.textContent = `Warm-up: ${warm ? 'on' : 'off'}`; b.setAttribute('aria-pressed', warm); b.classList.toggle('on', warm); toast(warm ? 'These swings stay out of Trends' : 'Swings count in Trends again'); });
 
     // Alignment stick: turn on, tap its near and far ends on the picture, and every swing is measured against it.
     const sv = $('.stickview'), chip = $('#stk');
@@ -610,6 +656,11 @@ const SCREENS = {
       }
       busy = performance.now() - now;
       const s = watch.push(now / 1000, f?.p, small.width / small.height);
+      // Before the first swing, help you get in the picture. After that you know where to stand.
+      if (helper && !shots && ['search', 'partial', 'settle'].includes(s)) {
+        const wrong = framing(f?.p, small.width / small.height, watch.L) || phoneTilt(gravity || {});
+        const help = !M.voice.speaking && helper.push(now / 1000, wrong); if (help) speak(help);
+      }
       if (s === 'ready' && voiceOn()) { // still at the ball: say what's off, once, if it's clear
         const said = setup.push(now / 1000, f?.p, f?.w, { width: small.width / small.height, stick: liveStick });
         if (said?.call) { told = [...told, said.call.id]; tell(said.call.text, 'Swing when you’re ready'); speak(said.call.text); }
@@ -632,9 +683,9 @@ const SCREENS = {
   },
 
   async working(arg, live) {
-    const { view, file, range, source, scan, stick = null } = arg, prefs = S.settings.read(), model = await accuracy(), club = arg.club || prefs.club || 'iron';
+    const { view, file, range, source, scan, stick = null, tour = null, warmup = false } = arg, prefs = { ...S.settings.read(), ...tour }, model = await accuracy(), club = arg.club || prefs.club || 'iron';
     // Saved first, so if iOS closes SwingLab part way, Home offers to finish it.
-    const job = { id: newId(), file, name: file.name || (source === 'live' ? 'Live swing' : 'Video'), view, source, batch: null, stick, club, range: range || null, created: Date.now() };
+    const job = { id: newId(), file, name: file.name || (source === 'live' ? 'Live swing' : 'Video'), view, source, batch: null, stick, club, warmup, who: tour, range: range || null, created: Date.now() };
     S.putJob(job).catch(() => {});
     app.className = 'full';
     app.innerHTML = `<div class="working"><canvas></canvas><div class="low"><h2 style="margin:0" id="what">Opening the video</h2><div class="meter"><i></i></div><p class="mute small">${sound.on() ? 'Keep SwingLab open. It’ll chime when it’s done.' : 'Keep SwingLab open until it’s done.'}</p><button class="text" data-go="source" data-arg='${JSON.stringify({ view })}'>Cancel</button></div></div>`;
@@ -664,7 +715,7 @@ const SCREENS = {
       const call = callFor({ ...result, view }, arg.told);
       if (call.text) setTimeout(() => M.voice.say(call.text), sound.on() ? 650 : 0); // after the chime
     }
-    await finishSwing(result, { view, source, file, prefs, clip: range || null, model });
+    await finishSwing(result, { view, source, file, prefs, clip: range || null, model, warmup, tour: !!tour });
   },
 
   // Many videos, analyzed one after another. Each video can hold several swings.
@@ -704,7 +755,7 @@ const SCREENS = {
       for (const r of rows) {
         if (r.jobId || halt()) continue;
         r.state = 'Saving the queue'; paint();
-        const job = { id: newId(), file: r.file, name: r.name, view: r.view || view, source: r.source || 'upload', batch: r.batch === undefined ? batch : r.batch, stick: r.stick || null, club: r.club || prefs.club || 'iron', range: r.range || null, created: Date.now() + r.k };
+        const job = { id: newId(), file: r.file, name: r.name, view: r.view || view, source: r.source || 'upload', batch: r.batch === undefined ? batch : r.batch, stick: r.stick || null, club: r.club || prefs.club || 'iron', warmup: !!r.warmup, drill: r.drill || null, who: r.who || null, range: r.range || null, created: Date.now() + r.k };
         try { await S.putJob(job); r.jobId = job.id; } catch { /* no room: carry on without the safety net */ }
         Object.assign(r, { view: job.view, source: job.source, batch: job.batch, club: job.club }); r.state = 'Waiting'; paint();
       }
@@ -729,7 +780,7 @@ const SCREENS = {
             if (halt()) break;
             if (prog.done.includes(w)) continue; // finished before iOS closed the app
             const win = scan.swings[w], label = scan.swings.length > 1 ? `Swing ${w + 1} of ${scan.swings.length}` : 'Swing';
-            const res = await M.analyzeClip(r.file, { live: r.source === 'live', view: v, hand: prefs.hand, heightIn: prefs.heightIn, range: [win.start, win.end], scan, stick: r.stick || null, club: r.club || prefs.club || 'iron', model, stopped: halt, step: (f, text, frame, p) => {
+            const res = await M.analyzeClip(r.file, { live: r.source === 'live', view: v, hand: (r.who || prefs).hand, heightIn: (r.who || prefs).heightIn, range: [win.start, win.end], scan, stick: r.stick || null, club: r.club || prefs.club || 'iron', model, stopped: halt, step: (f, text, frame, p) => {
               say(r, `${label}: ${text.toLowerCase()} ${Math.round(f * 100)}%`);
               $('#all i').style.width = `${((rows.indexOf(r) + (w + f) / scan.swings.length) / rows.length) * 100}%`;
               preview(frame, p, v);
@@ -737,7 +788,7 @@ const SCREENS = {
             if (!res.ok) r.skipped.push(`${label}: ${res.problems.find((q) => q.blocking)?.title || 'couldn’t be analyzed'}.`);
             else {
               // Order swings by when they happened in the video, so the history reads the right way round.
-              const swing = makeSwing(res, { view: v, source: r.source || 'upload', prefs, batch: r.batch, videoId: prog.videoId, clip: [win.start, win.end], date: (r.created || Date.now()) + w, model });
+              const swing = makeSwing(res, { view: v, source: r.source || 'upload', prefs: { ...prefs, ...r.who }, warmup: r.warmup, drill: r.drill, tour: !!r.who, batch: r.batch, videoId: prog.videoId, clip: [win.start, win.end], date: (r.created || Date.now()) + w, model });
               const saved = await storeSwing(swing, res.track, prog.kept ? null : r.file);
               prog.kept ||= saved; r.done.push(swing.id); sound.tick();
               if (r.batch) sessions.add(r.batch);
@@ -774,21 +825,25 @@ const SCREENS = {
     const swings = all.filter((s) => s.batch === batch).sort((a, b) => a.date - b.date);
     if (!swings.length) return go('history', {}, { keep: false });
     const sum = T.sessionSummary(swings);
-    const rows = sum.checks.filter((c) => c.n >= 2).map((c) => ({ ...c, check: checkFor(c.id, swings[0].club) }));
+    const rows = sum.checks.filter((c) => c.n >= 2 && checkById[c.id].when !== 'miss').map((c) => ({ ...c, check: checkFor(c.id, swings[0].club) }));
+    const due = S.backupDue(all, S.settings.read().backedUp), warm = swings.every((q) => q.warmup), drilled = swings[0].drill && checkById[swings[0].drill];
     const club = swings[0].club || 'iron', miss = T.focus(swings, { club, min: Math.min(3, swings.length) }).items;
     const missRow = (it) => {
-      const c = checkFor(it.id, club), was = T.before(all, swings, it.id), rate = was && was.misses / was.n;
+      const c = checkFor(it.id, club), was = T.before(T.counted(all), swings, it.id), rate = was && was.misses / was.n;
       const than = !was ? '' : rate - it.rate >= 0.2 ? `<span class="t-good">Less often than the month before (${was.misses} of ${was.n}).</span>` : it.rate - rate >= 0.2 ? `<span class="t-work">More often than the month before (${was.misses} of ${was.n}).</span>` : `About the same as the month before (${was.misses} of ${was.n}).`;
       return `<button class="next" data-go="timeline" data-arg='${JSON.stringify({ id: it.example, position: c.position, check: it.id })}'><strong>${checkTitle(c)}</strong><strong class="t-${it.issues * 2 >= it.misses ? 'issue' : 'work'}">${it.misses} of ${it.n}</strong><span class="p">Usually ${formatValue(c, it.typical)}${direction(c, it.typical) ? ` ${direction(c, it.typical)}` : ''}, target ${formatRange(c)}. ${than}</span></button>`;
     };
     app.innerHTML = `<div class="bar">${upButton(['history'], HOME)}<strong>Session</strong><span style="width:60px"></span></div>
-      <h1>${swings.length} ${swings.length === 1 ? 'swing' : 'swings'}</h1><p class="mute" style="margin-top:6px">${when(swings[0].date)}</p>
+      <h1>${swings.length} ${swings.length === 1 ? 'swing' : 'swings'}</h1><p class="mute" style="margin-top:6px">${when(swings[0].date)}${drilled ? `. Drill: ${lower(checkTitle(drilled))}, best streak ${S.settings.read().streaks?.[drilled.id] || 0}` : ''}</p>
+      ${due ? `<div class="card"><h3>${due} swings aren’t backed up</h3><p class="mute small">Deleting the SwingLab icon would delete them. Keep a copy in Files or iCloud Drive.</p><div class="stack"><button class="second" id="save">Save a backup</button></div></div>` : ''}
       ${miss.length ? `<h2>Missed most</h2>${miss.map(missRow).join('')}<div class="stack" style="margin-top:6px"><button class="second" data-go="focus" data-arg='${JSON.stringify({ club })}'>Drills for your biggest misses</button></div>` : '<h2>Nothing stood out</h2><p class="mute">No swing had a confident reading outside its target.</p>'}
       <h2>Swings</h2><p class="mute small">Tag your good and bad shots to see what differs between them.</p>${swingRows(swings, null, true)}
       ${sum.tempo ? `<h2>Tempo</h2><p><strong style="font-size:22px">${sum.tempo.median.toFixed(1)} to 1</strong> <span class="mute">typical${Number.isFinite(sum.tempo.spread) ? `, varies by ${sum.tempo.spread.toFixed(1)}` : ''}</span></p>` : ''}
       ${swings.some((q) => q.view === 'dtl') ? `<h2>Alignment</h2><p class="mute small">${swings.some((q) => q.stick) ? 'An alignment stick is marked for this session.' : 'Had a stick down? Mark it once and every swing’s alignment is measured against it.'}</p><div class="stack" style="margin-top:10px"><button class="second" data-go="stick" data-arg='${JSON.stringify({ id: swings.find((q) => q.view === 'dtl').id, all: true })}'>${swings.some((q) => q.stick) ? 'Change the alignment stick' : 'Mark your alignment stick'}</button></div>` : ''}
       ${rows.length ? `<details class="keybox adv"><summary>Every reading</summary><p class="mute small">The typical value, and how much it changed from swing to swing (the middle half of your swings).</p><table style="margin-top:8px"><thead><tr><th>Check</th><th>Typical</th><th>Varies</th></tr></thead><tbody>${rows.map((c) => `<tr><td>${c.check.label}<small>${E.POSITION_NAMES[c.check.position]}, target ${formatRange(c.check)}</small></td><td class="t-${T.offTarget(c.check, c.median) ? (T.offTarget(c.check, c.median) > c.check.margin ? 'issue' : 'work') : 'good'}">${formatValue(c.check, c.median)}</td><td class="mute">${Number.isFinite(c.spread) ? (c.check.aim ? `${Math.round(c.spread)}°` : formatValue({ ...c.check, aim: false, signed: false }, c.spread).replace(/^[+−]/, '')) : '–'}</td></tr>`).join('')}</tbody></table></details>` : ''}
+      ${drilled ? '<p class="mute small" style="margin-top:18px">Drill swings stay out of Trends.</p>' : `<div class="setlist" style="margin-top:24px">${warmSwitch(warm, 'Leave this whole session out of Trends and your biggest misses')}</div>`}
       <div class="stack"><button class="second" data-go="trends" data-arg='${JSON.stringify({ view: swings[0].view })}'>See your trends</button><button class="second" data-go="shots" data-arg='${JSON.stringify({ view: swings[0].view, club })}'>Good shots vs. bad shots</button></div>`;
+    wireBackup($('#save')); wireWarm(swings.map((q) => q.id));
   },
 
   refused({ view, file, source, range, result }) {
@@ -807,29 +862,44 @@ const SCREENS = {
   },
 
   async results({ id, fresh }, live) {
-    const s = await S.getSwing(id);
+    const [s, every] = await Promise.all([S.getSwing(id), S.listSwings()]);
     if (!live()) return;
     if (!s) return go('home', {}, { keep: false });
+    const club = s.club || 'iron', mineBest = T.bestSwing(every, { view: s.view, club, hand: s.hand, not: s.id }), pro = every.find((q) => q.tour && q.view === s.view && q.id !== s.id);
     swingNow = s;
     const pr = s.priorities.map((p) => [checkFor(p, s.club), s.results.find((r) => r.id === p)]), t = s.tempo, notes = s.problems;
     // A swing from a session goes back to that session's report, not home.
     const up = s.batch ? upButton(['session'], `<button data-go="session" data-arg='${JSON.stringify({ batch: s.batch })}'>${icon('back')}Session</button>`) : fresh ? HOME : upButton(['history'], HOME);
     app.innerHTML = `<div class="bar">${up}<strong>${VIEW[s.view]}${s.club === 'driver' ? ', driver' : ''}</strong><button id="del" class="danger" aria-label="Delete this swing">${icon('trash')}</button></div>
-      <h1>${pr.length ? (pr.length === 1 ? 'One thing to work on' : `${['', '', 'Two', 'Three'][pr.length]} things to work on`) : 'Nothing stands out'}</h1>
+      <h1>${s.tour ? 'Tour player swing' : pr.length ? (pr.length === 1 ? 'One thing to work on' : `${['', '', 'Two', 'Three'][pr.length]} things to work on`) : 'Nothing stands out'}</h1>
       <p class="mute" style="margin-top:6px">${when(s.date)}</p>
-      <div class="shotrow"><span>How was the shot?</span>${shotButtons(s)}</div>
-      ${focusRow(s)}
+      ${s.tour ? tourNote(s) : `<div class="shotrow"><span>How was the shot?</span>${shotButtons(s)}</div>
+      ${startHere(s)}${storyHTML(s)}
+      ${s.priorities[0] === S.settings.read().focus ? '' : focusRow(s)}`}
       ${pr.length ? `<ol class="prio">${pr.map(([c, r]) => `<li><button class="shotpic" data-see="${c.id}" aria-label="See ${esc(lower(checkTitle(c)))} on the video"><canvas data-fault="${c.id}"></canvas><span>${icon('play')}</span></button><div><button class="head" data-check="${c.id}"><span class="name">${checkTitle(c)}</span><span class="v t-${r.status}">${formatValue(c, r.value)}</span>${direction(c, r.value) ? `<span class="where">${direction(c, r.value)}</span>` : ''}<span class="where">Target ${formatRange(c)}</span></button>${gauge(c, r)}<button class="text" data-check="${c.id}">How to fix it</button></div><p>${verdict(c, r)}</p></li>`).join('')}</ol>`
     : '<p class="lede">Every reading we could trust is inside its range. Check each position for the details, or film the other angle.</p>'}
+      ${s.tour ? '' : `<h2>Side by side</h2><div class="setlist">
+        ${mineBest ? `<button class="setrow" data-go="compare" data-arg='${JSON.stringify({ ids: [mineBest.id, s.id], names: ['Your best', 'This swing'] })}'><span>With your best swing<small>${mineBest.best ? 'The one you marked' : 'Your cleanest shot tagged good'}, ${when(mineBest.date)}</small></span></button>` : ''}
+        ${pro ? `<button class="setrow" data-go="compare" data-arg='${JSON.stringify({ ids: [pro.id, s.id], names: ['Tour player', 'This swing'] })}'>With a tour player</button>` : ''}
+        <button class="setrow" data-go="tour" data-arg='${JSON.stringify({ view: s.view })}'>${pro ? 'Add another tour player video' : 'Add a tour player video'}</button></div>`}
       <h2>Position by position</h2>${strip(s)}
       <div class="stack" style="margin-top:12px"><button class="main" data-go="timeline" data-arg='${JSON.stringify({ id })}'>Open the timeline</button><button class="second" data-go="${s.source === 'live' ? 'live' : 'source'}" data-arg='${JSON.stringify({ view: s.view })}'>${s.source === 'live' ? 'Film another swing' : 'Analyze another swing'}</button></div>
       ${s.view === 'dtl' ? `<h2>Alignment</h2>${rails(s)}<p class="mute small">Feet, hips and shoulders seen from above, against ${s.stick ? 'your alignment stick' : 'the camera’s line'}. Parallel is the goal, like train tracks.</p>
         <div class="stack" style="margin-top:10px"><button class="second" data-go="stick" data-arg='${JSON.stringify({ id: s.id })}'>${s.stick ? 'Change the alignment stick' : 'Mark your alignment stick'}</button></div>` : ''}
-      <h2>Tempo</h2><p><strong style="font-size:24px">${t.ratio.toFixed(1)} to 1</strong></p>${t.level !== 'low' ? `<p class="small" style="margin-top:4px">${t.back.toFixed(2)} s back, ${t.down.toFixed(2)} s down</p>` : ''}<p class="mute" style="margin-top:4px">Most tour players are between 2.7 and 5.1 to 1. Being consistent matters more than the number.</p><p class="mute small" style="margin-top:6px">${confidence(t.level)}${t.level === 'low' ? '. Slo-mo clips can change speed partway through, which shifts this.' : ''}</p>
+      <h2>Tempo</h2><p><strong style="font-size:24px">${t.ratio.toFixed(1)} to 1</strong></p>${t.level !== 'low' ? `<p class="small" style="margin-top:4px">${t.back.toFixed(2)} s back, ${t.down.toFixed(2)} s down</p>` : '<p class="small" style="margin-top:4px"><span class="rough">Rough</span> Slo-mo clips can change speed partway through, which shifts this.</p>'}<p class="mute" style="margin-top:4px">Most tour players are between 2.7 and 5.1 to 1. Being consistent matters more than the number.</p>
       ${t.handMph ? `<h2>Hand speed</h2><p><strong style="font-size:24px">${Math.round(t.handMph)} mph</strong></p><p class="mute">The fastest your hands moved on the way down. It’s your hands, not the clubhead, which moves several times faster. Use it to compare your own swings.</p>` : ''}
       ${notes.length ? `<h2>About this video</h2>${notes.map((p) => `<div class="note">${mark('work')}<div><strong>${p.title}</strong><span>${p.text}</span></div></div>`).join('')}` : ''}
-      ${storyHTML(s)}
-      <p class="mute small" style="margin-top:28px">Filmed at ${s.realFps} frames a second${s.timing.slow > 1 ? ', from a slo-mo clip' : ''}, tracked with ${s.model === 'heavy' ? 'high-accuracy' : 'standard'} tracking. SwingLab follows your body, not the club or ball, so it can’t tell you about clubface, club path or ball flight.</p>`;
+      ${s.tour ? '' : `<h2>This swing</h2><div class="setlist">
+        <button class="setrow" id="best">${s.best ? 'Your best swing. Tap to clear' : 'Make this my best swing'}</button>
+        ${s.drill ? '' : warmSwitch(!!s.warmup, 'Leave it out of Trends and your biggest misses')}</div>`}
+      <p class="mute small" style="margin-top:28px">Filmed at ${s.realFps} frames a second${s.timing.slow > 1 ? ', from a slo-mo clip' : ''}, tracked with ${s.model === 'heavy' ? 'high-accuracy' : 'standard'} tracking. SwingLab follows your body. The only thing it looks for on the club is the shaft pointing too far inside at P2, so it can’t tell you about clubface, club path or ball flight.</p>`;
+    wireWarm([s.id]);
+    $('#best')?.addEventListener('click', async () => {
+      const others = every.filter((q) => q.best && q.view === s.view && (q.club || 'iron') === club && q.hand === s.hand && q.id !== s.id).map((q) => q.id);
+      try { await S.patchSwings(others, { best: false }); await S.patchSwings([s.id], { best: !s.best }); } catch { return toast('That didn’t save. Try again.'); }
+      toast(s.best ? 'Best swing cleared' : `Your best ${VIEW[s.view].toLowerCase()} ${CLUBS[club].toLowerCase()} swing`); go('results', { id }, { keep: false, y: scrollY });
+    });
+    $('#newcalls')?.addEventListener('click', () => { S.settings.write({ voiceNew: true }); $('#newcalls').remove(); toast('New checks will be spoken. Change it in Settings'); });
     $$('[data-see]').forEach((b) => b.addEventListener('click', () => { const c = checkById[b.dataset.see]; go('timeline', { id, position: c.position, check: c.id }); }));
     if (pr.length) drawFaults(s, live).catch(() => {});
     const del = $('#del'); let sure = false;
@@ -844,6 +914,7 @@ const SCREENS = {
     if (!live()) return;
     if (!s || !track) return back();
     swingNow = s;
+    const startAt = check === 'd-p2club' && s.shaft?.to ? s.shaft.i : null; // P2 is where the shaft was seen, a frame or two from the takeaway
     app.innerHTML = `${bar(VIEW[s.view])}
       <div class="stage" style="--aspect:${s.width}"><div class="box"><img alt="" src="${s.thumbs[position || 'address']}"><canvas></canvas></div><span class="now"></span><button class="unzoom" id="unzoom" hidden aria-label="Zoom out">1×</button></div>
       <div class="scrub" role="slider" tabindex="0" aria-label="Frame">${E.POSITIONS.map((p) => `<i data-p="${p}"></i>`).join('')}<b></b></div>
@@ -852,12 +923,16 @@ const SCREENS = {
       <div id="chips" class="chips" aria-label="Checks shown on the video"></div>
       <div id="fix"></div>
       <div style="margin-top:14px">${strip(s)}</div>
+      <div class="choice" id="mode" role="group" aria-label="What to draw">${[['misses', 'All misses'], ['focus', 'My focus'], ['clean', 'Clean']].map(([k, t]) => `<button data-mode="${k}">${t}</button>`).join('')}</div>
       <div class="toggles">${[['skeleton', 'Skeleton'], ['angles', 'Angles'], ['lines', 'Lines'], ['club', 'Model']].map(([k, t]) => `<button data-layer="${k}">${t}</button>`).join('')}</div>
       <details class="keybox" ${S.settings.read().keyOpen === false ? '' : 'open'}><summary>What the lines mean</summary><p class="mute small" id="guide" role="status"></p></details>
       <div id="checks"></div>`;
     const canvas = $('.stage canvas'), box = $('.stage .box'), rail = $('.scrub'), prefs = S.settings.read();
     // Off by default: the selected check draws what it needs. The chips add more.
     const layers = { skeleton: false, angles: false, lines: false, club: false, ...prefs.layers2 };
+    // What's drawn without tapping: every miss, only your focus, or nothing. Clean starts with the extra lines off too.
+    let mode = ['focus', 'clean'].includes(prefs.show) ? prefs.show : 'misses', bare = {};
+    const on2 = () => (mode === 'clean' ? bare : layers);
     // Which checks are drawn: the misses at the position you're on, adjusted by your taps there. Moving to another
     // position starts fresh, except for checks you've chosen to Keep, which stay on for the whole video.
     const manual = new Map(check ? [[check, true]] : []), kept = new Set();
@@ -865,7 +940,9 @@ const SCREENS = {
       if (kept.has(id)) return true;
       if (manual.has(id)) return manual.get(id);
       const r = s.results.find((m) => m.id === id);
-      return !!r && r.position === pos && ((r.status !== 'good' && r.level !== 'low') || S.settings.read().focus === id);
+      if (!r || r.quiet || mode === 'clean') return false;
+      if (mode === 'focus') return id === S.settings.read().focus;
+      return r.position === pos && ((r.status !== 'good' && r.level !== 'low') || S.settings.read().focus === id);
     };
     let pos = position || 'address', i = s.pos[pos], clip = null, playing = false, raf, speed = prefs.speed || 4;
     const ratio = Math.min(3, devicePixelRatio || 1);
@@ -918,9 +995,9 @@ const SCREENS = {
       // Path checks (and Hands drop) stay drawn on every frame, not just their own position.
       const PATHS = ['hand-path', 'plane'], stOf = (r) => (r.level === 'low' ? 'unsure' : r.status);
       const shown = s.results.filter((r) => isPicked(r.id)).map((r) => ({ r, c: checkById[r.id] }))
-        .filter(({ c }) => c && (i === s.pos[c.position] || (c.position === pos && i >= s.pos[pos] && i < sectionEnd(pos)) || kept.has(c.id) || PATHS.includes(c.draw) || (c.draw === 'pocket' && i > s.pos.top))); // kept checks draw on every frame
+        .filter(({ c }) => c && (c.draw === 'club-line' ? s.shaft?.to && Math.abs(i - s.shaft.i) <= 1 : i === s.pos[c.position] || (mode === 'focus' && c.id === S.settings.read().focus) || (c.position === pos && i >= s.pos[pos] && i < sectionEnd(pos)) || kept.has(c.id) || PATHS.includes(c.draw) || (c.draw === 'pocket' && i > s.pos.top))); // kept checks draw on every frame
       const pathPick = shown.find(({ c }) => PATHS.includes(c.draw)), path = !!pathPick, on = (id) => shown.some(({ c }) => c.id === id);
-      const guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club }) : null;
+      const layers = on2(), guide = layers.club ? E.clubGuide({ track, pos: s.pos, view: s.view, hand: s.hand, heightIn: s.heightIn, index: i, club: s.club }) : null;
       // The textbook club is held by the model's hands, not yours: it shows the whole ideal position.
       if (guide?.club && model) {
         const t = model.timeOf(i), at = model.at(t), dx = at[0] - guide.club.from[0], dy = at[1] - guide.club.from[1];
@@ -932,7 +1009,7 @@ const SCREENS = {
         const at = E.POSITIONS.find((p) => (s.thumbAt?.[p] ?? s.pos[p]) === i), im = $('.stage img');
         if (im) { im.style.visibility = at ? '' : 'hidden'; if (at && im.dataset.p !== at) { im.dataset.p = at; im.src = s.thumbs[at]; } }
       }
-      const base = { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: lineUnit(), perIn };
+      const base = { frame: track[i], address: track[s.pos.address], track, index: i, pos: s.pos, view: s.view, hand: s.hand, width: s.width, unit: lineUnit(), perIn, shaft: s.shaft };
       drawOverlay(x, { ...base, ...layers, skeleton: layers.skeleton || !blob, guide, pathShown: path, model: (layers.club || path) && model ? { back: model.back, down: model.down, t: model.timeOf(i), now: model.at(model.timeOf(i)) } : null });
       for (const { r, c } of shown) drawOverlay(x, { ...base, focus: c, status: stOf(r) }); // each selected check in its result color
       // Every check that's on, from any position, as a chip you can turn off from here.
@@ -948,6 +1025,10 @@ const SCREENS = {
       if (pathOn && back) keys.push(`<b style="color:#5fe3d2">Teal dashed curve</b>: your hands’ path going back.${down ? ` <b${path ? ` class="t-${stOf(pathPick.r)}"` : ' style="color:#5fe3d2"'}>Solid line</b>: your hands coming down. Down outside the dashed path is over the top; under it is from the inside.` : ''}`);
       if (on('d-pocket') && i > s.pos.top) keys.push('<b style="color:#c49bff">Purple fan</b> (drop zone): the directions your hands travel from the top in a good “drop your hands to your trail pocket” move. It feels like straight down to your pocket, but your body’s turn carries your hands a little toward the ball, so the zone leans that way. The line and ring in the check’s color show where your hands actually went.');
       if (on('d-takehands') && i === s.pos.takeaway && s.view !== 'face') keys.push('<b style="color:#c49bff">Purple shaded band</b>: where your hands should be at the takeaway: the target range, measured from where they were at address. The ring marks where they are now.');
+      if (on('d-chesthands')) keys.push('<b>White line</b>: up the middle of your chest, which from behind is your spine line. With your hands chest high coming down, they should still be behind it.');
+      if (on('d-p2club')) keys.push(`<b>Club line</b>: ${s.shaft.by === 'you' ? 'from your hands to where you marked the clubhead' : 'where SwingLab sees your shaft. If it isn’t on your club, mark the clubhead below'}.`);
+      if (on('d-taketoes')) keys.push('<b style="color:#c49bff">Purple dashed line</b>: straight up from your toes at setup. Your hands should stay close to it in the takeaway.');
+      if (on('d-takelift') || on('f-takelift')) keys.push('<b style="color:#c49bff">Purple dashed line</b>: the height your hands started from. They should go back with your turn before they climb.');
       if (layers.lines) keys.push(`<b style="color:#ff8fc7">Pink line</b>: where your hips were at address. <b>White line</b>: your spine${s.view !== 'face' && i !== s.pos.address ? ', dashed at address and solid now' : ''}.`);
       if (shown.length) keys.push(`Selected checks, each in its result color: ${shown.map(({ r, c }) => `<b class="t-${stOf(r)}">${c.label}</b> (${STATUS[stOf(r)].toLowerCase()})`).join(', ')}.`);
       $('#guide').innerHTML = keys.map((k) => `<span style="display:block;margin-top:4px">${k}</span>`).join('');
@@ -991,10 +1072,10 @@ const SCREENS = {
       pos = p;
       $$('.strip button').forEach((b) => current(b, b.dataset.pos === p));
       const b = $(`.strip [data-pos="${p}"]`), st = $('.strip'); st.scrollTo({ left: b.offsetLeft - st.clientWidth / 2 + b.clientWidth / 2, behavior: 'smooth' });
-      const rs = s.results.filter((r) => r.position === p);
+      const rs = E.shown(s).filter((r) => r.position === p);
 
       // On the timeline, tapping a check shows it on the video; "Details" opens its explanation and drills.
-      $('#checks').innerHTML = rs.length ? `<p class="mute small" style="margin-top:14px">Misses are shown on the video. Tap any check to show or hide it here; tap Keep to leave it on as you move through the swing.</p><ul class="rows">${rs.map((r) => { const c = checkFor(r.id, s.club), low = r.level === 'low'; return `<li class="${isPicked(r.id) ? 'picked' : ''}"><button class="check" data-pick="${r.id}">${mark(low ? 'unsure' : r.status)}<h3>${c.label}</h3><span class="v t-${low ? 'unsure' : r.status}">${formatValue(c, r.value)}</span><span class="d">${low ? 'Too uncertain to judge.' : r.status === 'good' ? c.good : verdict(c, r)}</span><span class="d">${confidence(r.level)}. Target ${formatRange(c)}</span></button><span class="more"><button class="text" data-check="${r.id}">Details</button><button class="text keep" data-keep="${r.id}" aria-pressed="${kept.has(r.id)}">${kept.has(r.id) ? 'Kept for the whole video ✓' : 'Keep for the whole video'}</button></span></li>`; }).join('')}</ul>` : '<p class="mute">The joints needed here weren’t clear enough to measure.</p>';
+      $('#checks').innerHTML = rs.length ? `<p class="mute small" style="margin-top:14px">${{ misses: 'Misses are shown on the video.', focus: S.settings.read().focus ? 'Only your focus is shown on the video.' : 'You haven’t picked a focus yet. Open a check’s Details to choose one.', clean: 'Nothing is drawn on the video.' }[mode]} Tap any check to show or hide it here; tap Keep to leave it on as you move through the swing.</p><ul class="rows">${rs.map((r) => { const c = checkFor(r.id, s.club), low = r.level === 'low'; return `<li class="${isPicked(r.id) ? 'picked' : ''}"><button class="check" data-pick="${r.id}">${mark(low ? 'unsure' : r.status)}<h3>${c.label}</h3><span class="v t-${low ? 'unsure' : r.status}">${formatValue(c, r.value)}</span><span class="d">${low ? 'Too uncertain to judge.' : r.status === 'good' ? c.good : verdict(c, r)}</span><span class="d">${rough(r)}Target ${formatRange(c)}</span></button><span class="more"><button class="text" data-check="${r.id}">Details</button><button class="text keep" data-keep="${r.id}" aria-pressed="${kept.has(r.id)}">${kept.has(r.id) ? 'Kept for the whole video ✓' : 'Keep for the whole video'}</button></span></li>`; }).join('')}</ul>` : '<p class="mute">The joints needed here weren’t clear enough to measure.</p>';
       $$('#checks [data-keep]').forEach((b) => b.addEventListener('click', () => {
         const id = b.dataset.keep, on = !kept.has(id);
         if (on) kept.add(id); else { kept.delete(id); manual.set(id, false); }
@@ -1005,8 +1086,36 @@ const SCREENS = {
         const id = b.dataset.pick, now = !isPicked(id); manual.set(id, now); if (!now) kept.delete(id);
         const k = b.closest('li').querySelector('[data-keep]'); if (k && !now) { k.setAttribute('aria-pressed', false); k.textContent = 'Keep for the whole video'; }
         b.closest('li').classList.toggle('picked', now); paint();
-        if (now && !['hand-path', 'plane', 'pocket'].includes(checkById[id].draw) && i !== s.pos[checkById[id].position]) frame(s.pos[checkById[id].position]);
+        const spot = spotOf(checkById[id]); if (now && !['hand-path', 'plane', 'pocket'].includes(checkById[id].draw) && i !== spot) frame(spot);
       }));
+      if (p === 'takeaway' && s.view === 'dtl') clubBox();
+    }
+    const spotOf = (c) => (c.draw === 'club-line' && s.shaft?.to ? s.shaft.i : s.pos[c.position]);
+    // At the takeaway: what was seen of the club, and a way to mark the clubhead yourself.
+    let marking = false;
+    function clubBox() {
+      const r = s.results.find((q) => q.id === 'd-p2club'), c = checkById['d-p2club'], seen = s.shaft?.to, box = document.createElement('div');
+      box.className = 'card'; box.id = 'club2';
+      box.innerHTML = marking ? '<h3>Tap the clubhead</h3><p class="mute small">First step to where the shaft is level with the ground, then tap the clubhead on the video.</p><div class="stack"><button class="second" data-stop>Cancel</button></div>'
+        : `<h3>Club at P2${seen && r ? `: ${formatValue(c, r.value)}` : ''}</h3><p class="mute small">${seen ? (s.shaft.by === 'you' ? 'Measured from your mark.' : 'Read from your shaft in the video.') : s.shaft?.none ? 'SwingLab didn’t see the club pointing well inside.' : 'SwingLab hasn’t been able to look for the club on this swing.'} On a clock on the ground, 3:00 is straight back along your toes and 4:00 is too far inside.</p>
+          <div class="pairs">${seen ? '<button class="second" data-look>Show it</button>' : ''}<button class="second" data-mark>${seen ? 'Mark it again' : 'Mark the clubhead'}</button></div>`;
+      $('#club2')?.remove(); $('#checks').prepend(box);
+      $('[data-mark]', box)?.addEventListener('click', () => { stop(); marking = true; if (!seen) frame(s.pos.takeaway); clubBox(); $('.stage').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+      $('[data-stop]', box)?.addEventListener('click', () => { marking = false; clubBox(); });
+      $('[data-look]', box)?.addEventListener('click', () => { manual.set('d-p2club', true); frame(s.shaft.i); });
+    }
+    async function setShaft(shaft, thumb) {
+      s.shaft = shaft; Object.assign(s, remeasure(s, track)); const { club, ...rest } = s.thumbs; s.thumbs = thumb ? { ...rest, club: thumb } : rest;
+      try { await S.saveSwing(s, null, null); } catch { toast('That didn’t save. Try again.'); }
+      if (!live()) return;
+      refreshStrip(); if (pos === 'takeaway') enter(pos); paint();
+    }
+    async function markClub(x, y) {
+      marking = false;
+      const h = E.bestOf(track[i].p[E.roles(s.hand).LWr], track[i].p[E.roles(s.hand).TWr]);
+      manual.set('d-p2club', true);
+      await setShaft({ i, from: [h[0], h[1]], to: [x, y], inches: ((h[0] - x) * (s.hand === 'left' ? -1 : 1)) / perIn, by: 'you' }, clip ? await M.still(clip.video, track[i].t).catch(() => null) : null);
+      toast('Clubhead marked');
     }
     function stop() { if (!playing) return; playing = false; cancelAnimationFrame(raf); clip?.video.pause(); $('.go').innerHTML = icon('play'); $('.go').setAttribute('aria-label', 'Play in slow motion'); }
     async function play() {
@@ -1029,7 +1138,10 @@ const SCREENS = {
     rail.addEventListener('pointerdown', (e) => { stop(); rail.setPointerCapture(e.pointerId); drag(e); });
     rail.addEventListener('pointermove', (e) => rail.hasPointerCapture(e.pointerId) && drag(e));
     rail.addEventListener('keydown', (e) => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { stop(); frame(i + d); } });
-    $$('[data-layer]').forEach((b) => { const k = b.dataset.layer; b.setAttribute('aria-pressed', layers[k]); b.addEventListener('click', () => { layers[k] = !layers[k]; b.setAttribute('aria-pressed', layers[k]); S.settings.write({ layers2: layers }); paint(); }); });
+    const pressed = () => { $$('[data-layer]').forEach((b) => b.setAttribute('aria-pressed', !!on2()[b.dataset.layer])); $$('#mode button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === mode)); };
+    $$('[data-layer]').forEach((b) => b.addEventListener('click', () => { const l = on2(), k = b.dataset.layer; l[k] = !l[k]; if (mode !== 'clean') S.settings.write({ layers2: layers }); pressed(); paint(); }));
+    $$('#mode button').forEach((b) => b.addEventListener('click', () => { mode = b.dataset.mode; bare = {}; manual.clear(); kept.clear(); S.settings.write({ show: mode }); pressed(); enter(pos); paint(); }));
+    pressed();
     const ro = new ResizeObserver(size); ro.observe(box);
     {
       const stage = $('.stage'), pts = new Map();
@@ -1071,7 +1183,9 @@ const SCREENS = {
       const up = (e) => {
         if (!pts.delete(e.pointerId)) return;
         if (pts.size < 2) pinch = null;
-        if (tap && !tap.moved && pts.size === 0 && Date.now() - tap.t < 300) {
+        if (marking && tap && !tap.moved && pts.size === 0) {
+          const h = box.offsetHeight; markClub((tap.x - box.offsetLeft - tx) / zoom / h, (tap.y - box.offsetTop - ty) / zoom / h);
+        } else if (tap && !tap.moved && pts.size === 0 && Date.now() - tap.t < 300) {
           const quick = Date.now() - lastTap.t < 320 && Math.hypot(tap.x - lastTap.x, tap.y - lastTap.y) < 40;
           if (quick) { zoomAt(zoom > 1 ? 1 : 2.5, tap.x, tap.y); lastTap = { t: 0, x: 0, y: 0 }; } else lastTap = { t: Date.now(), x: tap.x, y: tap.y };
         }
@@ -1081,23 +1195,28 @@ const SCREENS = {
       $('#unzoom').addEventListener('click', () => { zoom = 1; place(); });
     }
     leave = () => { stop(); ro.disconnect(); clip?.close(); };
-    speedText(); wireStrip(); choose(pos);
+    speedText(); wireStrip(); choose(pos); if (startAt !== null) frame(startAt);
     if (blob) try {
       const c = await M.openClip(blob);
       if (!live()) return c.close();
       clip = c; c.video.classList.remove('offstage'); canvas.before(c.video); await M.seek(c.video, track[i].t); $('.stage img')?.remove(); toVideo(i);
+      // Swings from before SwingLab looked for the club: look now, on a second copy so the video on screen stays put.
+      if (s.view === 'dtl' && !s.shaft) (async () => {
+        const c2 = await M.openClip(blob);
+        try { const f = await M.findClub(c2.video, track, s.pos, { hand: s.hand, heightIn: s.heightIn, stopped: () => !live() }); if (f && live() && !s.shaft && !marking) await setShaft(f, f.to ? await M.still(c2.video, track[f.i].t) : null); } finally { c2.close(); }
+      })().catch(() => {});
     } catch { toast('The video couldn’t be opened. The stills still work.'); }
   },
 
   async history({ view = null, pick = null } = {}, live) {
     const all = await S.listSwings();
     if (!live()) return;
-    const list = view ? all.filter((s) => s.view === view) : all, chosen = pick || [];
+    const list = view ? all.filter((s) => s.view === view) : all, chosen = pick || [], tours = pick ? [] : list.filter((s) => s.tour);
     app.innerHTML = `<h1>History</h1>
       ${all.length ? `<div class="choice" style="margin-top:16px">${[[null, 'All'], ['face', 'Face-on'], ['dtl', 'Down the line']].map(([v, t]) => `<button data-view="${v ?? ''}" aria-pressed="${v === view}">${t}</button>`).join('')}</div>` : ''}
       ${!all.length ? '<p class="lede">Swings you analyze are saved here, on this phone only.</p><div class="stack"><button class="main" data-go="view">Analyze a swing</button></div>' : ''}
       ${pick ? `<p class="lede">${chosen.length ? 'Now pick a second swing from the same angle.' : 'Pick two swings from the same angle.'}</p>` : all.length > 1 ? '<button class="setrow" id="cmp">Compare two swings</button>' : ''}
-      ${list.length ? `<h2>${pick ? 'Choose swings' : 'Swings and sessions'}</h2>${pick ? swingRows(list, chosen) : groupedRows(list)}` : all.length ? '<p class="lede">No swings from this angle yet.</p>' : ''}`;
+      ${list.length ? `<h2>${pick ? 'Choose swings' : 'Swings and sessions'}</h2>${pick ? swingRows(list, chosen) : groupedRows(list.filter((s) => !s.tour))}${tours.length ? `<h2>Tour players</h2>${swingRows(tours)}` : ''}` : all.length ? '<p class="lede">No swings from this angle yet.</p>' : ''}`;
     $$('[data-view]').forEach((b) => b.addEventListener('click', () => go('history', { view: b.dataset.view || null }, { keep: false })));
     $('#cmp')?.addEventListener('click', () => go('history', { view, pick: [] }, { keep: false }));
     if (pick) $$('.rows .row').forEach((b) => b.addEventListener('click', () => {
@@ -1107,14 +1226,14 @@ const SCREENS = {
     }));
   },
 
-  async compare({ ids }, live) {
+  async compare({ ids, names = null }, live) {
     const get = async (id) => { const [s, track] = await Promise.all([S.getSwing(id), S.getTrack(id)]); return [s, track, s ? await S.videoFor(s) : null]; };
     const both = await Promise.all(ids.map(get));
     if (!live()) return;
     if (both.some((b) => !b[0])) return back();
     const [A, B] = both.map(([s, track, blob]) => ({ s, track, blob }));
     app.innerHTML = `${bar('Compare')}
-      <div class="pair">${[A, B].map(({ s }) => `<div class="box" style="--aspect:${s.width}"><canvas></canvas><span class="tag">${when(s.date)}</span></div>`).join('')}</div>
+      <div class="pair">${[A, B].map(({ s }) => `<div class="box" style="--aspect:${s.width}"><canvas></canvas><span class="tag">${names ? names[ids.indexOf(s.id)] : when(s.date)}</span></div>`).join('')}</div>
       <div class="scrub" role="slider" tabindex="0" aria-label="Swing position">${E.POSITIONS.map((_, k) => `<i style="left:${(k / 8) * 100}%"></i>`).join('')}<b></b></div>
       <div class="play"><span></span><span></span><button class="go" aria-label="Play both in slow motion">${icon('play')}</button><span></span><span></span></div>
       <div class="strip text-only" style="margin-top:14px">${E.POSITIONS.map((p, k) => `<button data-k="${k}">${E.POSITION_NAMES[p]}</button>`).join('')}</div>
@@ -1139,9 +1258,9 @@ const SCREENS = {
     let shown = -1;
     const table = () => {
       const p = Math.round(g); if (p === shown) return; shown = p;
-      const name = E.POSITIONS[p], rows = CHECKS.filter((c) => c.view === A.s.view && c.position === name).map((c) => [c, ...[A, B].map((q) => q.s.results.find((r) => r.id === c.id))]);
+      const name = E.POSITIONS[p], rows = CHECKS.filter((c) => c.view === A.s.view && c.position === name).map((c) => [c, ...[A, B].map((q) => q.s.results.find((r) => r.id === c.id))]).filter(([c, a, b]) => c.when !== 'miss' || (a && !a.quiet) || (b && !b.quiet));
       const cell = (c, r) => (r ? `<td class="t-${r.level === 'low' ? 'unsure' : r.status}">${formatValue(c, r.value)}</td>` : '<td class="mute">No reading</td>');
-      $('#table').innerHTML = `<table><thead><tr><th>${E.POSITION_NAMES[name]}</th><th>Earlier</th><th>Later</th></tr></thead><tbody>${rows.map(([c, a, b]) => `<tr><td>${c.label}<small>Target ${formatRange(c)}</small></td>${cell(c, a)}${cell(c, b)}</tr>`).join('')}</tbody></table>`;
+      $('#table').innerHTML = `<table><thead><tr><th>${E.POSITION_NAMES[name]}</th><th>${names?.[0] || 'Earlier'}</th><th>${names?.[1] || 'Later'}</th></tr></thead><tbody>${rows.map(([c, a, b]) => `<tr><td>${c.label}<small>Target ${formatRange(c)}</small></td>${cell(c, a)}${cell(c, b)}</tr>`).join('')}</tbody></table>`;
       const b = $(`.strip [data-k="${p}"]`), st = $('.strip'); st.scrollTo({ left: b.offsetLeft - st.clientWidth / 2 + b.clientWidth / 2, behavior: 'smooth' });
     };
     const set = (v) => { g = E.clamp(v, 0, 8); draw(); table(); };
@@ -1296,7 +1415,7 @@ const SCREENS = {
   },
 
   async focus(arg = {}, live) {
-    const every = await S.listSwings();
+    const every = T.counted(await S.listSwings());
     if (!live()) return;
     const club = arg.club || every[0]?.club || 'iron', f = T.focus(every, { club }), hand = every[0]?.hand || 'right';
     const when = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -1320,6 +1439,7 @@ const SCREENS = {
           <p style="margin-top:8px">${verdict(c, r)}</p>
           ${fresh.map((d, n) => { const body = `${drillSVG(d.key, hand)}<p class="mute">${d.how}</p>`; return n ? `<details class="keybox drill"><summary>Another drill: ${lower(d.name)}</summary>${body}</details>` : `<div class="drill"><h3>${d.name}</h3>${body}</div>`; }).join('')}
           ${again.length ? `<p class="mute small" style="margin-top:8px">Also helps: ${again.map((d) => d.name).join(', ')}, above.</p>` : ''}
+          <button class="second" style="margin-top:12px" data-go="drill" data-arg='${JSON.stringify({ id: it.id, side: it.side, club })}'>Practice it with a streak</button>
           <button class="text" data-ex="${it.example}" data-check="${it.id}" data-pos="${c.position}">See it in your latest swing</button>
         </section>`;
       }).join('')}
@@ -1332,7 +1452,7 @@ const SCREENS = {
 
   // What differs between the shots you tagged good and the ones you tagged bad.
   async shots({ view = 'dtl', club = 'iron' } = {}, live) {
-    const every = await S.listSwings();
+    const every = T.counted(await S.listSwings());
     if (!live()) return;
     const d = T.shotDifferences(every, { view, club }), need = T.SHOTS_NEEDED;
     const what = `${VIEW[view].toLowerCase()} ${CLUBS[club].toLowerCase()} swings`;
@@ -1353,7 +1473,7 @@ const SCREENS = {
 
   async trends(arg = {}, live) {
     let { view = null, metric = null, span = 90, club = null } = arg;
-    const every = await S.listSwings();
+    const every = T.counted(await S.listSwings());
     if (!live()) return;
     club ||= every[0]?.club || 'iron';
     const all = T.ofClub(every, club); // irons and driver have different targets, so they're tracked apart
@@ -1383,7 +1503,7 @@ const SCREENS = {
     // Latest reading of each check, misses first, in swing order within each list.
     const latest = options.map((c) => { const dd = T.byDay(T.readings(inSpan, c.id)), last = dd[dd.length - 1]; return { c, dd, last, st: statOf(c, last.median) }; });
     const trow = ({ c, dd, last, st }) => `<li><button class="trow" data-metric="${c.id}" aria-expanded="false"><span><strong>${c.label}</strong><small>${E.POSITION_NAMES[c.position]}</small></span>${dd.length > 1 ? spark(dd, c, st) : gauge(c, { value: last.median, status: st, level: 'medium' })}<span class="v t-${st}">${formatValue(c, last.median)}</span></button><div class="tchart" hidden></div></li>`;
-    const rowsOff = latest.filter((q) => q.st !== 'good').map(trow).join(''), rowsOn = latest.filter((q) => q.st === 'good').map(trow).join('');
+    const rowsOff = latest.filter((q) => q.st !== 'good').map(trow).join(''), fine = latest.filter((q) => q.st === 'good' && q.c.when !== 'miss'), rowsOn = fine.map(trow).join('');
     const tempoDays = T.tempoByDay(inSpan), speedDays = T.byDay(inSpan.filter((s) => s.tempo?.handMph).map((s) => ({ date: s.date, value: s.tempo.handMph })));
     app.innerHTML = `${head}
       <p class="mute small">${mine.length} swings over ${days} ${days === 1 ? 'day' : 'days'}. Only readings SwingLab is reasonably sure of are counted.</p>
@@ -1395,7 +1515,7 @@ const SCREENS = {
       <div class="choice" id="span">${[[30, '30 days'], [90, '90 days'], [0, 'All']].map(([v, t]) => `<button data-v="${v}" aria-pressed="${v === span}">${t}</button>`).join('')}</div>
       ${options.length ? `<p class="mute small">${days > 1 ? 'The line is your daily typical reading, the shaded band is the target, and the dot is your latest day.' : 'The bar is the target range and the marker is your typical reading. Practice on another day and trend lines appear.'} Tap a row for the full chart.</p>
         ${rowsOff ? `<h3 class="tgroup">Off target</h3><ul class="trows">${rowsOff}</ul>` : ''}
-        ${rowsOn ? `<details class="keybox adv onlist" ${rowsOff ? '' : 'open'}><summary>On target, ${latest.filter((q) => q.st === 'good').length}</summary><ul class="trows">${rowsOn}</ul></details>` : ''}`
+        ${rowsOn ? `<details class="keybox adv onlist" ${rowsOff ? '' : 'open'}><summary>On target, ${fine.length}</summary><ul class="trows">${rowsOn}</ul></details>` : ''}`
     : '<p class="mute">Not enough confident readings in this period yet.</p>'}
       ${tempoDays.length ? `<h2>Tempo</h2>${dayChart(tempoDays, { band: [2.7, 5.1], fmt: (v) => `${v.toFixed(1)}:1`, label: 'Tempo' })}<p class="mute small">${tempoDays.length > 1 ? 'Shaded: the range most tour players fall in.' : 'Most tour players are between 2.7 and 5.1 to 1.'} Consistency matters more than the number.</p>` : ''}
       ${speedDays.length ? `<h2>Hand speed</h2>${dayChart(speedDays, { fmt: (v) => `${Math.round(v)} mph`, label: 'Hand speed' })}<p class="mute small">From slo-mo clips only. Hands, not the clubhead.</p>` : ''}
@@ -1430,13 +1550,20 @@ const SCREENS = {
     app.innerHTML = `<h1>Settings</h1>${profile(s)}
       <h2>Voice and sound</h2>
       <div class="setlist">${M.voice.supported ? `${toggle('voice', s.voice !== false, 'Voice', 'On the live camera, says what’s clearly off in your setup and after each swing')}
-        ${toggle('voiceBody', s.voiceBody === true, 'Hip and posture calls', 'Early extension and lost posture, down the line. The tracking may be biased here, so check a tour player’s swing isn’t flagged for them first')}` : '<p class="small">This browser can’t speak, so you’ll hear chimes only.</p>'}
+        ${toggle('framing', s.framing !== false, 'Help getting in the picture', 'Before your first swing, says if your head or feet are out of view or you’re too far away')}
+        ${toggle('tilt', s.tilt === true, 'Phone tilt', 'Says if the phone is leaning. iOS asks for motion access when you open the camera')}
+        ${toggle('voiceBody', s.voiceBody === true, 'Hip and posture calls', 'Early extension and lost posture, down the line. The tracking may be biased here, so check a tour player’s swing isn’t flagged for them first')}
+        ${toggle('voiceNew', s.voiceNew === true, 'New checks', 'Club inside at P2, hands lifting, hands past your toes and hands past your chest. Shown but not spoken until you turn this on. Check a tour player’s swing first')}` : '<p class="small">This browser can’t speak, so you’ll hear chimes only.</p>'}
         ${toggle('sound', s.sound !== false, 'Chime', 'When an analysis finishes. Take the phone off silent to hear it')}</div>
-      ${M.voice.supported ? `<p style="margin-top:16px">Misses to say after a swing</p><div class="choice" id="vn"><button data-v="off" aria-pressed="${!s.voiceOne}">Up to 3</button><button data-v="on" aria-pressed="${!!s.voiceOne}">Just the biggest</button></div>` : ''}
+      ${M.voice.supported ? `<p style="margin-top:16px">Misses to say after a swing</p><div class="choice" id="vn"><button data-v="off" aria-pressed="${!s.voiceOne}">Up to 3</button><button data-v="on" aria-pressed="${!!s.voiceOne}">Just the biggest</button></div>
+        <p style="margin-top:16px">Speed</p><div class="choice" data-pick="voiceRate">${Object.entries(RATES).map(([k, [t]]) => `<button data-v="${k}" aria-pressed="${k === (s.voiceRate || 'normal')}">${t}</button>`).join('')}</div>
+        <p style="margin-top:16px">Volume, compared with your phone’s</p><div class="choice" data-pick="voiceVolume">${Object.entries(VOLUMES).map(([k, [t]]) => `<button data-v="${k}" aria-pressed="${k === (s.voiceVolume || 'full')}">${t}</button>`).join('')}</div>
+        <details class="keybox adv"><summary>What gets called out</summary><p class="mute small">Turn off a topic to keep it quiet. It’s still measured and shown.</p><div class="setlist">${Object.entries(TOPICS).map(([k, [t]]) => `<button class="setrow switch" role="switch" data-topic="${k}" aria-checked="${!(s.mute || []).includes(k)}"><span>${t}</span><i></i></button>`).join('')}</div></details>` : ''}
       <div class="pairs">${M.voice.supported ? '<button class="second" id="vtest">Test the voice</button>' : ''}<button class="second" id="test">Test the chime</button></div>
+      <h2>Screen</h2><div class="setlist">${toggle('outdoor', s.outdoor === true, 'Outdoor mode', 'Black background, brighter colors and bigger buttons for bright sun')}</div>
       <h2>Your swings</h2><p class="mute">${swings.length} ${swings.length === 1 ? 'swing' : 'swings'} on this phone${mb ? `, using about ${mb < 1000 ? `${Math.round(mb)} MB` : `${(mb / 1000).toFixed(1)} GB`}` : ''}. Deleting the SwingLab icon deletes them too, so save a backup now and then.</p>
-      <div class="setlist"><button class="setrow" id="save" ${swings.length ? '' : 'disabled'}>Save a backup</button><label class="setrow">Restore a backup<input type="file" id="load"></label><button class="setrow" data-go="cleanup" ${swings.length ? '' : 'disabled'}>Free up space</button></div>
-      <details class="keybox adv"><summary>What SwingLab can’t see</summary><p class="mute">It tracks your body, not the club or ball. It won’t report clubface, club path, shaft lean, wrist angles, ball flight or ground pressure. Turn angles are estimates, and impact is worked out from your hands. Treat it as a second pair of eyes, not a replacement for a coach.</p></details>
+      <div class="setlist"><button class="setrow" id="save" ${swings.length ? '' : 'disabled'}>Save a backup</button><label class="setrow">Restore a backup<input type="file" id="load"></label><button class="setrow" data-go="cleanup" ${swings.length ? '' : 'disabled'}>Free up space</button><button class="setrow" data-go="tour" data-arg='{"view":"dtl"}'>Add a tour player video</button></div>
+      <details class="keybox adv"><summary>What SwingLab can’t see</summary><p class="mute">It tracks your body, not the club or ball. The one exception is the takeaway, down the line, where it looks for your shaft pointing too far inside. It won’t report clubface, club path, shaft lean, wrist angles, ball flight or ground pressure. Turn angles are estimates, and impact is worked out from your hands. Treat it as a second pair of eyes, not a replacement for a coach.</p></details>
       <details class="keybox adv"><summary>Privacy</summary><p class="mute">Videos and results never leave this phone. The only thing SwingLab ever downloads is the app and its pose model.</p></details>
       <details class="keybox adv" id="adv" ${advanced ? 'open' : ''}><summary>Advanced</summary>
       <h2>Tracking accuracy</h2><p class="mute">High accuracy uses a larger tracking model and reads every frame of the swing. It’s better at finding your joints when you’re small in the picture or partly hidden. Analysis takes about twice as long.</p>
@@ -1470,7 +1597,17 @@ const SCREENS = {
       const key = b.dataset.set, on = b.getAttribute('aria-checked') !== 'true';
       S.settings.write({ [key]: on }); b.setAttribute('aria-checked', on);
       if (key === 'voice' && !on) M.voice.stop();
+      if (key === 'outdoor') applyPrefs();
+      if (key === 'tilt' && on) window.DeviceMotionEvent?.requestPermission?.().then((a) => { if (a !== 'granted') toast('Motion access is off, so tilt can’t be checked'); }).catch(() => {});
       if (key === 'sound' && on) { M.unlockSound(); sound.done(); }
+    }));
+    $$('[data-topic]').forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.topic, on = b.getAttribute('aria-checked') !== 'true', now = S.settings.read().mute || [];
+      S.settings.write({ mute: on ? now.filter((q) => q !== k) : [...now, k] }); b.setAttribute('aria-checked', on);
+    }));
+    $$('[data-pick] button').forEach((b) => b.addEventListener('click', () => {
+      const box = b.closest('[data-pick]'); S.settings.write({ [box.dataset.pick]: b.dataset.v }); applyPrefs();
+      $$('button', box).forEach((k) => k.setAttribute('aria-pressed', k === b)); M.voice.say('Drop to your pocket');
     }));
     $$('#vn button').forEach((b) => b.addEventListener('click', () => { S.settings.write({ voiceOne: b.dataset.v === 'on' }); $$('#vn button').forEach((k) => k.setAttribute('aria-pressed', k === b)); }));
     $('#vtest')?.addEventListener('click', async () => { if (!(await M.voice.say('Drop to your pocket'))) toast('The voice didn’t play. Check the silent switch and volume, then try again'); });
@@ -1484,21 +1621,45 @@ const SCREENS = {
         b.onclick = async (ev) => { ev.stopImmediatePropagation(); await shareFile(file, 'Swing data shared'); };
       } catch (err) { b.disabled = false; b.textContent = 'Share swing data'; toast(`That didn’t work. ${err.message}`); }
     }, { once: true });
-    $('#save').addEventListener('click', async (e) => {
-      const b = e.currentTarget; b.disabled = true; b.textContent = 'Preparing the backup';
-      try {
-        const file = new File([await S.makeBackup()], `SwingLab backup ${new Date().toLocaleDateString('en-CA')}.swinglab`, { type: 'application/octet-stream' });
-        b.disabled = false; b.textContent = 'Choose where to save it';
-        // A second tap, because iPhones only open the Share sheet straight from one.
-        b.onclick = async (ev) => { ev.stopImmediatePropagation(); await shareFile(file, 'Backup saved'); };
-      } catch (err) { b.disabled = false; b.textContent = 'Save a backup'; toast(`The backup failed. ${err.message}`); }
-    }, { once: true });
+    wireBackup($('#save'));
     $('#load').addEventListener('change', async (e) => { const f = e.target.files[0]; if (!f) return; toast('Restoring'); try { const { total, added } = await S.readBackup(f); S.settings.write({ measuredWith: null }); toast(added ? `${added} ${added === 1 ? 'swing' : 'swings'} restored` : `All ${total} swings were already here`); go('settings', {}, { keep: false }); } catch (err) { toast(err.message); } });
     $('#update').addEventListener('click', async () => {
       const reg = await navigator.serviceWorker?.getRegistration(); if (!reg) return location.reload();
       try { await reg.update(); } catch { return toast('No connection, so it couldn’t check'); }
       if (reg.installing || reg.waiting) { toast('Updating'); setTimeout(() => location.reload(), 2500); } else toast('You have the latest version');
     });
+  },
+
+  // Practice one check: its drill, then swings that count how many in a row are on target.
+  async drill({ id, side, club = null }) {
+    const s = S.settings.read(), c = checkFor(id, club || s.club || 'iron'), ds = side === 'low' ? c.lowDrills : c.highDrills, best = s.streaks?.[id] || 0;
+    const fast = ['transition', 'downswing', 'impact', 'follow'].includes(c.position);
+    app.innerHTML = `${bar('Practice')}<h1>${checkTitle(c)}</h1>
+      <p class="lede">Hit shots and see how many in a row you can keep on target: ${formatRange(c)}.</p>
+      <p style="margin-top:16px">${best ? `<strong style="font-size:34px">${best}</strong> <span class="mute">in a row is your best</span>` : '<span class="mute">No streak yet.</span>'}</p>
+      <div class="stack"><button class="main" id="start">Start, ${VIEW[c.view].toLowerCase()}</button></div>
+      <h2>The drill</h2>${(ds || []).map((d, n) => { const body = `${drillSVG(d.key, s.hand)}<p class="mute">${d.how}</p>`; return n ? `<details class="keybox drill"><summary>Another drill: ${lower(d.name)}</summary>${body}</details>` : `<div class="drill"><h3>${d.name}</h3>${body}</div>`; }).join('')}
+      <h2>How it counts</h2><p class="mute">Rehearse the drill between shots, then make a full swing for the camera. A clear hit adds one and a clear miss starts you over. If SwingLab isn’t sure, or it’s just over the line, your streak stays where it is.</p>
+      ${fast ? '<p class="mute small" style="margin-top:10px">This check is in the fast part of the swing, so the live camera will be unsure more often. Fill the picture as much as you can.</p>' : ''}
+      <p class="mute small" style="margin-top:10px">Drill swings are saved as a session but stay out of Trends.</p>`;
+    $('#start').addEventListener('click', () => { S.settings.write({ club: club || s.club || 'iron' }); go('live', { view: c.view, drill: { id, side } }, { keep: false }); });
+  },
+
+  // Bring in a tour player's swing: to compare with, and to check that the readings hold up.
+  async tour({ view = 'dtl' } = {}) {
+    const s = S.settings.read(), who = { hand: s.hand, heightIn: 72 };
+    let v = view;
+    app.innerHTML = `${bar()}<h1>Add a tour player video</h1>
+      <p class="lede">Use it side by side with your swings. It’s also the best test of SwingLab: a check that flags a good tour swing shouldn’t be trusted much on yours.</p>
+      <p style="margin-top:18px">Camera angle</p><div class="choice" id="tvw">${Object.entries(VIEW).map(([k, t]) => `<button data-v="${k}" aria-pressed="${k === v}">${t}</button>`).join('')}</div>
+      <p style="margin-top:14px">They swing</p><div class="choice" id="th">${[['right', 'Right-handed'], ['left', 'Left-handed']].map(([k, t]) => `<button data-v="${k}" aria-pressed="${k === who.hand}">${t}</button>`).join('')}</div>
+      <p class="field"><label for="tt">Their height</label><select id="tt">${[...Array(19).keys()].map((i) => i + 62).map((h) => `<option value="${h}" ${h === who.heightIn ? 'selected' : ''}>${Math.floor(h / 12)} ft ${h % 12} in</option>`).join('')}</select></p>
+      <div class="stack"><label class="main">${icon('film')}Choose the video<input type="file" accept="video/*" id="file"></label></div>
+      <h2>Pick a good one</h2><ul class="plain"><li>Whole body in view, head to feet, for the whole swing</li><li>Filmed straight down the line or straight face-on, from a camera that doesn’t move</li><li>No cuts, text or lines drawn over the player</li><li>${CLUBS[s.club || 'iron']}, to match the club you’ve picked</li></ul>
+      <p class="mute small" style="margin-top:14px">It stays on your phone and out of your Trends.</p>`;
+    const choose = (box, f) => $$(`${box} button`).forEach((b) => b.addEventListener('click', () => { f(b.dataset.v); $$(`${box} button`).forEach((k) => k.setAttribute('aria-pressed', k === b)); }));
+    choose('#tvw', (k) => { v = k; }); choose('#th', (k) => { who.hand = k; });
+    $('#file').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) go('trim', { view: v, file: f, tour: { ...who, heightIn: +$('#tt').value } }); });
   },
 
   // Delete old videos, keep everything worked out from them.
@@ -1557,7 +1718,7 @@ const SCREENS = {
 
 // ───────────── shared pieces of screens ─────────────
 /** Everything a swing's numbers depend on, re-worked out after a position is moved or a stick is marked. */
-const remeasure = (s, track) => E.measure(track, s.pos, { view: s.view, hand: s.hand, heightIn: s.heightIn, width: s.width, stick: s.stick || null, club: s.club || 'iron', realFps: s.realFps, quality: s.problems, corrected: s.corrected, timing: s.timing });
+const remeasure = (s, track) => E.measure(track, s.pos, { view: s.view, hand: s.hand, heightIn: s.heightIn, width: s.width, stick: s.stick || null, shaft: s.shaft || null, club: s.club || 'iron', realFps: s.realFps, quality: s.problems, corrected: s.corrected, timing: s.timing });
 // Progress on a saved job: which swings in the video are finished. Kept apart from the job so the video isn't rewritten.
 const jobProgress = (id) => { try { return { done: [], ...JSON.parse(localStorage.getItem(`swinglab-job-${id}`) || '{}') }; } catch { return { done: [] }; } };
 const saveProgress = (id, prog) => { if (id) try { localStorage.setItem(`swinglab-job-${id}`, JSON.stringify(prog)); } catch { /* full */ } };
@@ -1565,11 +1726,12 @@ const dropJob = (id) => { if (!id) return; S.deleteJob(id).catch(() => {}); try 
 /** Which tracker to analyze with: the high-accuracy one when chosen and downloaded. */
 const accuracy = async () => (S.settings.read().accuracy !== 'standard' && await Pose.heavyReady() ? 'heavy' : 'full');
 const newId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-function makeSwing(r, { view, source, prefs, batch = null, videoId = null, clip = null, date = Date.now(), model = 'full' }) {
+function makeSwing(r, { view, source, prefs, batch = null, videoId = null, clip = null, date = Date.now(), model = 'full', warmup = false, drill = null, tour = false }) {
   return {
     id: newId(), date, view, source, hand: prefs.hand, heightIn: prefs.heightIn, width: r.width, fps: r.fps, realFps: r.realFps,
     timing: r.timing, pos: r.pos, thumbs: r.thumbs, results: r.results, statuses: r.statuses, priorities: r.priorities, tempo: r.tempo, problems: r.problems, corrected: {},
-    box: E.swingBox(r.track, r.pos, r.width), detect: r.detect, batch, videoId, clip, stick: r.stick || null, model, club: r.club || 'iron',
+    box: E.swingBox(r.track, r.pos, r.width), detect: r.detect, batch, videoId, clip, stick: r.stick || null, shaft: r.shaft || null, model, club: r.club || 'iron',
+    ...(warmup || drill ? { warmup: true } : {}), ...(drill ? { drill } : {}), ...(tour ? { tour: true } : {}),
   };
 }
 /** Saves a swing. Returns false when only the numbers fitted. */
@@ -1582,6 +1744,34 @@ async function finishSwing(r, opts) {
   const swing = makeSwing(r, opts);
   if (!(await storeSwing(swing, r.track, opts.file))) toast('Not enough room to keep the video, so only the numbers were saved');
   go('results', { id: swing.id, fresh: true }, { keep: false });
+}
+
+const warmSwitch = (on, about) => `<button class="setrow switch" role="switch" id="warmup" aria-checked="${on}"><span>Warm-up<small>${about}</small></span><i></i></button>`;
+function wireWarm(ids) {
+  $('#warmup')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget, on = b.getAttribute('aria-checked') !== 'true';
+    try { await S.patchSwings(ids, { warmup: on }); } catch { return toast('That didn’t save. Try again.'); }
+    b.setAttribute('aria-checked', on); if (swingNow && ids.includes(swingNow.id)) swingNow.warmup = on;
+  });
+}
+/** Save a backup in two taps, because iPhones only open the Share sheet straight from one. */
+function wireBackup(b) {
+  b?.addEventListener('click', async () => {
+    b.disabled = true; b.textContent = 'Preparing the backup'; const at = Date.now();
+    try {
+      const file = new File([await S.makeBackup()], `SwingLab backup ${new Date().toLocaleDateString('en-CA')}.swinglab`, { type: 'application/octet-stream' });
+      b.disabled = false; b.textContent = 'Choose where to save it';
+      b.onclick = async (ev) => { ev.stopImmediatePropagation(); if (await shareFile(file, 'Backup saved')) S.settings.write({ backedUp: at }); };
+    } catch (err) { b.disabled = false; b.textContent = 'Save a backup'; toast(`The backup failed. ${err.message}`); }
+  }, { once: true });
+}
+/** On a tour player's swing: what was flagged, and what that says about the readings. */
+function tourNote(s) {
+  const sure = s.results.filter((r) => r.level !== 'low'), off = sure.filter((r) => !r.quiet && !r.shaky && r.status !== 'good').map((r) => checkFor(r.id, s.club)), aim = off.filter((c) => c.aim), real = off.filter((c) => !c.aim);
+  const fresh = CHECKS.filter((c) => c.view === s.view && c.trial), seen = fresh.filter((c) => sure.some((r) => r.id === c.id)), ok = seen.length >= fresh.length - 1 && !real.some((c) => c.trial);
+  return `<div class="card"><h3>${real.length ? `Flagged for ${real.length} ${real.length === 1 ? 'thing' : 'things'}` : 'Not flagged for anything'}</h3>
+    <p class="mute small">${real.length ? `${real.map((c) => checkTitle(c)).join(', ')}. If this is a good swing filmed straight on, go easy on ${real.length === 1 ? 'that reading' : 'those readings'} in your own swings.` : 'That’s what you’d hope for from a good swing, so these readings look trustworthy from this angle.'}${aim.length ? ' Alignment isn’t counted, because it depends on where that camera stood.' : ''}</p>
+    ${ok && S.settings.read().voiceNew !== true ? `<p class="small" style="margin-top:10px">The new checks (${seen.map((c) => lower(c.label)).join(', ')}) came out clean here.</p><div class="stack"><button class="second" id="newcalls">Say them out loud on my swings</button></div>` : ''}</div>`;
 }
 
 /** Under a hands-free swing: how your focus went, and misses that were clear but not spoken. */
@@ -1607,7 +1797,8 @@ async function drawFaults(s, live) {
   const spots = $$('canvas[data-fault]').map((cv) => {
     const c = checkFor(cv.dataset.fault, s.club), r = s.results.find((m) => m.id === c.id);
     const at = c.position === 'transition' && c.draw === 'hand-path' ? 'downswing' : c.position; // the path is only there once the hands have come down
-    return { cv, c, r, at, index: s.pos[at] };
+    const club = c.draw === 'club-line' && s.shaft?.to;
+    return { cv, c, r, at: club && s.thumbs.club ? 'club' : at, index: club ? s.shaft.i : s.pos[at] };
   });
   const paint = ({ cv, c, r, index }, img) => {
     const W = cv.clientWidth, H = cv.clientHeight, d = Math.min(3, devicePixelRatio || 1); if (!W) return;
@@ -1615,7 +1806,7 @@ async function drawFaults(s, live) {
     const x = cv.getContext('2d'), k = E.cropTo(s.box, W / H, s.width), iw = img.videoWidth || img.naturalWidth, ih = img.videoHeight || img.naturalHeight;
     x.drawImage(img, (k.x / s.width) * iw, k.y * ih, (k.w / s.width) * iw, k.h * ih, 0, 0, cv.width, cv.height);
     x.scale(cv.height / k.h, cv.height / k.h); x.translate(-k.x, -k.y);
-    drawOverlay(x, { frame: track[index], address: track[s.pos.address], track, index, pos: s.pos, view: s.view, hand: s.hand, width: k.x + k.w, unit: (k.h / H) * 0.85, perIn: E.legLength(track) / (0.491 * (s.heightIn || 70)), focus: c, status: r.status, plain: true });
+    drawOverlay(x, { frame: track[index], address: track[s.pos.address], track, index, pos: s.pos, view: s.view, hand: s.hand, width: k.x + k.w, unit: (k.h / H) * 0.85, perIn: E.legLength(track) / (0.491 * (s.heightIn || 70)), focus: c, status: r.status, shaft: s.shaft, plain: true });
   };
   await Promise.all(spots.map((q) => new Promise((ok) => { const im = new Image(); im.onload = () => { if (live()) paint(q, im); ok(); }; im.onerror = ok; im.src = s.thumbs[q.at]; })));
   const blob = live() && await S.videoFor(s); if (!blob || !live()) return;
@@ -1635,14 +1826,14 @@ function groupedRows(list, max = Infinity) {
   return `<ul class="rows">${items.slice(0, max).map((it) => {
     if (it.s) return swingRows([it.s]).replace(/^<ul class="rows">|<\/ul>$/g, '');
     const sw = it.swings, top = T.sessionSummary(sw).top[0], first = sw[sw.length - 1];
-    return `<li><button class="row" data-go="session" data-arg='${JSON.stringify({ batch: it.batch })}'><span class="pic">${pic(first, 'top')}</span><span class="grow"><strong>Session, ${sw.length} ${sw.length === 1 ? 'swing' : 'swings'}</strong><span>${VIEW[first.view]}, ${when(first.date)}</span><span>${top ? `Came up most: ${lower(checkTitle(checkById[top.id]))}` : 'Nothing stood out'}</span></span>${icon('chevron')}</button></li>`;
+    return `<li><button class="row" data-go="session" data-arg='${JSON.stringify({ batch: it.batch })}'><span class="pic">${pic(first, 'top')}</span><span class="grow"><strong>${first.drill ? 'Drill' : sw.every((q) => q.warmup) ? 'Warm-up' : 'Session'}, ${sw.length} ${sw.length === 1 ? 'swing' : 'swings'}</strong><span>${VIEW[first.view]}, ${when(first.date)}</span><span>${top ? `Came up most: ${lower(checkTitle(checkById[top.id]))}` : 'Nothing stood out'}</span></span>${icon('chevron')}</button></li>`;
   }).join('')}</ul>`;
 }
 function swingRows(list, chosen, tags = false) {
   return `<ul class="rows">${list.map((s, k) => {
     const c = checkById[s.priorities[0]], miss = c ? checkTitle(c) : 'Nothing stood out', shot = !tags && s.shot ? `, ${s.shot} shot` : '';
     // In a session every swing shares the angle and day, so its number and main miss say more.
-    const text = tags ? `<strong>Swing ${k + 1}</strong><span>${miss}</span>` : `<strong>${VIEW[s.view]}${s.club === 'driver' ? ', driver' : ''}</strong><span>${when(s.date)}${shot}</span><span>${miss}</span>`;
+    const text = tags ? `<strong>Swing ${k + 1}</strong><span>${miss}</span>` : `<strong>${s.tour ? 'Tour player, ' + lower(VIEW[s.view]) : VIEW[s.view]}${s.club === 'driver' ? ', driver' : ''}</strong><span>${when(s.date)}${shot}${s.warmup && !s.tour ? ', warm-up' : ''}${s.best ? ', your best' : ''}</span><span>${s.tour ? 'Side by side and checking' : miss}</span>`;
     return `<li${tags ? ' class="tagged"' : ''}><button class="row" data-id="${s.id}" ${chosen ? `aria-pressed="${chosen.includes(s.id)}"` : `data-go="results" data-arg='${JSON.stringify({ id: s.id })}'`}><span class="pic">${pic(s, 'top')}</span><span class="grow">${text}</span>${chosen || tags ? '' : icon('chevron')}</button>${tags ? shotButtons(s, 'mini') : ''}</li>`;
   }).join('')}</ul>`;
 }
@@ -1680,8 +1871,9 @@ function placement(view) {
 
 /** Share sheet where there is one, a download where there isn't. iPhones need it straight from a tap. */
 async function shareFile(file, done) {
-  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); toast(done); } catch (err) { if (err.name !== 'AbortError') toast('The file couldn’t be shared'); } }
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); toast(done); } catch (err) { if (err.name !== 'AbortError') toast('The file couldn’t be shared'); return false; } }
   else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast(done); }
+  return true;
 }
 
 /** Train tracks, seen from above: the aim line, and feet, hips and shoulders against it. */
@@ -1745,6 +1937,7 @@ function latest(fn) {
 }
 
 // ───────────── start ─────────────
+applyPrefs();
 addEventListener('visibilitychange', () => { if (document.hidden && here?.name === 'live') back(); }); // iPhones stop the camera in the background
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 (async () => { go(S.settings.read().ready && (await Pose.modelReady()) ? 'home' : 'setup'); })();

@@ -106,6 +106,10 @@ const SPECS = {
     const c = J(0, 'clubHead'), b = [c[0] - X(0.3), -0.035];
     return ballAt(b) + arrow([c[0] - X(0.04), 0.06], [b[0] - X(0.02), 0.06]);
   } },
+  pocketStop: { view: 'dtl', poses: [{ t: T.takeaway }, { t: T.address }], draw: ({ J, X }) => {
+    const h = J(T.takeaway, 'wrL'), x = J(0, 'toL')[0];
+    return dashed([x, 0], [x, h[1] - 0.2]) + `<circle class="move" cx="${f(h[0])}" cy="${f(h[1])}" r="0.08" stroke-width="0.022"/>` + arrow([h[0] + X(0.36), h[1]], [h[0] + X(0.13), h[1]]);
+  } },
   pocket: { view: 'dtl', poses: [{ t: 0.97 }, { t: T.top }], draw: ({ J, X }) => arrow(J(T.top, 'elT'), add(J(0, 'hipT'), X(0.03), -0.04), add(J(0.97, 'elT'), X(-0.12))) },
   separation: { view: 'face', poses: [{ t: T.top, club: false, change: { hipTurn: (t) => (t > 0.15 ? 22 : 0) } }], draw: ({ J }) => {
     const g = golferAt(T.top, { hipTurn: (t) => (t > 0.15 ? 22 : 0) }), a = project(g.hipT, 'face'), b = project(g.hipL, 'face');

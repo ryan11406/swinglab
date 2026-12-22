@@ -7,8 +7,14 @@
 // family  checks that describe the same fault share one, so a fault is listed once
 // source  'tour': built from published tour data, widened for camera error
 //         'guide': a common coaching guideline, because no published range was found
+// when    'miss': only shown on a swing that clearly misses it
+// highOnly  too little is never a fault, only too much
+// unseen  looked for and not found: counts as not a miss, but there's no number to show
+// trial   new, and not yet checked against real swings: shown, but never spoken
 //
 // Distances are inches. Face-on: positive is toward the target. Down the line: positive is toward the ball.
+
+import { insideAngle, clock } from './clubfind.js';
 
 const DRILLS = {
   mirror: ['Mirror setup', 'Set up facing a mirror and match the position shown on the guide. Hold it for five seconds, step away, then repeat ten times.'],
@@ -38,6 +44,7 @@ const DRILLS = {
   clubOnBody: ['Club across the body', 'At address, hold a club across your thighs, then your hips, then your chest. Each time it should point parallel to the stick at your toes, not at the target.'],
   stickAtTarget: ['Look from behind', 'Before each shot, stand behind the ball and pick a spot a foot in front of it on your line. Aim the clubface over that spot, then build your stance square to the face.'],
   wideTake: ['Low and wide', 'Put a ball a foot behind your clubhead. Start back by pushing it away along the ground with the club, with your chest and arms moving together.'],
+  pocketStop: ['Stop at your pocket', 'Take the club back until your hands reach your trail pocket, then stop and look. Your hands should be over your toes, close to your trail leg, with the clubhead no lower than your hands. Do it twice slowly, then hit a half shot through the same spot.'],
   pocket: ['Elbow to pocket', 'From the top, feel your trail elbow drop toward your trail pocket before you turn. Rehearse it slowly, then swing.'],
   separation: ['Hips stay, shoulders go', 'Hold a club across your hips with your hands. Turn your shoulders as far as you can while the club stays pointing almost at the ball.'],
   stayDown: ['Brush the ground', 'Make half swings that brush the grass after the ball, holding your knee flex until the club is past your trail foot.'],
@@ -88,6 +95,15 @@ export const CHECKS = [
     low: 'Your head is sliding away from the target early. You then have to find your way back to the ball on the way down.',
     high: 'Your head is moving toward the target as you start back. That’s the start of a reverse pivot.',
     lowDrills: d('wallHead', 'stickHip'), highDrills: d('wallHead', 'trailInside'), draw: 'plumb-head',
+  },
+  {
+    id: 'f-takelift', view: 'face', position: 'takeaway', label: 'Hands lifting', unit: '°', range: [5, 38], margin: 8, cap: 0.8, weight: 0.6, family: 'takeaway-lift', source: 'guide', trial: true, joints: [HANDS],
+    value: (c) => c.handsLeave('address', 'takeaway').angle,
+    about: 'Which way your hands leave the ball. 0° is straight back, low along the ground, and 90° is straight up. In a good takeaway your chest turns and carries your hands back while they stay about pocket high. The target is a guideline.',
+    good: 'Your hands go back with your turn and stay low.',
+    low: 'Your hands are staying very low and dragging back. The club usually has to be lifted later to catch up.',
+    high: 'Your hands are lifting instead of going back with your turn. That disconnects your arms from your chest, and it often leads to coming over the top.',
+    lowDrills: d('mirror'), highDrills: d('pocketStop', 'towelChest'), draw: 'lift',
   },
   {
     id: 'f-takearm', view: 'face', position: 'takeaway', label: 'Lead arm', unit: '°', range: [155, 180], margin: 15, cap: 0.68, weight: 0.5, family: 'lead-arm-back', source: 'guide', joints: LEAD,
@@ -313,11 +329,41 @@ export const CHECKS = [
   {
     id: 'd-takehands', view: 'dtl', position: 'takeaway', label: 'Takeaway path', unit: 'in', range: [-4, 4], margin: 2.5, cap: 0.7, weight: 0.7, family: 'takeaway-path', source: 'guide', joints: [HANDS],
     value: (c) => c.handsAlong('address', 'takeaway'),
-    about: 'Whether your hands move inside (in toward your body) or outside (out toward the ball) as you start back. Negative is inside. This follows your hands, not the clubhead.',
-    good: 'Your hands start back on a neutral path, neither whipped inside nor pushed out.',
-    low: 'Your takeaway is going inside: your hands are pulling in behind you early. The club gets stuck behind you and often loops over the top on the way down.',
-    high: 'Your takeaway is going outside: your hands are pushing out toward the ball. That sets up a steep, across-the-ball downswing.',
-    lowDrills: d('ballWall', 'wideTake'), highDrills: d('ballWall', 'towelChest'), draw: 'hand-path',
+    about: 'How far your hands move in toward your body or out toward the ball as you start back. Negative is in. The goal is close to straight back. This follows your hands, not the clubhead: hands that push out often whip the clubhead inside behind them, so check the club yourself on the video.',
+    good: 'Your hands start back nearly straight, neither pulled in nor pushed out.',
+    low: 'Your hands are pulling in behind you early. The club gets stuck behind you and often loops over the top on the way down.',
+    high: 'Your hands are pushing forward, out toward the ball, instead of going straight back. The clubhead often whips inside behind them, and that sets up a steep, over-the-top downswing.',
+    lowDrills: d('ballWall', 'wideTake'), highDrills: d('pocketStop', 'ballWall', 'towelChest'), draw: 'hand-path',
+  },
+  {
+    id: 'd-taketoes', view: 'dtl', position: 'takeaway', label: 'Hands past your toes', unit: 'in', signed: true, range: [-5, 8], margin: 3, cap: 0.7, weight: 0.65, family: 'takeaway-path', source: 'guide', trial: true, joints: [HANDS, 'TTo'],
+    value: (c) => c.along(c.toes(), c.hands('takeaway')),
+    about: 'With your hands about pocket high going back, how far they are past the line of your toes. Positive is out toward the ball. Coaches look for the hands roughly over the feet here, close to the trail leg. It’s a second look at the takeaway path that doesn’t depend on seeing your hands at setup. This follows your hands, not the clubhead.',
+    good: 'Your hands stay close to you, over your feet.',
+    low: 'Your hands are tucked well inside your toes, in behind you.',
+    high: 'Your hands are a long way out past your toes, away from your trail leg. That leaves your arms reaching, and the clubhead often gets pulled inside behind them.',
+    lowDrills: d('wideTake'), highDrills: d('pocketStop', 'towelChest'), draw: 'toe-line',
+  },
+  {
+    // The one check that looks for the club itself. Taken inside, the shaft shows as a long line running from the hands.
+    id: 'd-p2club', view: 'dtl', position: 'takeaway', label: 'Club inside at P2', unit: 'clock', range: [-20, 15], margin: 10, highOnly: true, when: 'miss', cap: 0.62, weight: 0.85, family: 'club-inside', source: 'guide', trial: true, joints: [HANDS],
+    value: (c) => (!c.shaft ? NaN : c.shaft.none ? 0 : insideAngle(c.shaft.inches, c.club)),
+    unseen: (c) => !!c.shaft?.none, marked: (c) => c.shaft?.by === 'you',
+    about: 'Where the club points when the shaft is level going back, known as P2. Picture a clock lying on the ground around you: the ball is at 12, and 3 is straight back along your toes. At 3 the club points at the camera and barely shows. At 4 it’s well inside, behind you. SwingLab looks for the shaft in the video, and it can only see it once it’s clearly inside, so not being flagged doesn’t prove you’re on line. Check that the line sits on your club; if not, mark the clubhead yourself.',
+    good: 'The club isn’t too far inside here.',
+    low: 'The club is well outside your hands here.',
+    high: 'The club is too far inside at P2, wrapped behind you instead of pointing back along your toes. From here it usually has to be lifted and thrown over the top, or it gets stuck behind you.',
+    lowDrills: d('wideTake'), highDrills: d('pocketStop', 'ballWall', 'wideTake'), draw: 'club-line',
+  },
+  {
+    id: 'd-takelift', view: 'dtl', position: 'takeaway', label: 'Hands lifting', unit: '°', range: [5, 38], margin: 8, cap: 0.55, weight: 0.6, family: 'takeaway-lift', source: 'guide', trial: true, estimate: true, joints: [HANDS],
+    value: (c) => c.handsLeave('address', 'takeaway').angle,
+    doubt: (c) => (c.handsLeave('address', 'takeaway').far < 3 ? 0.5 : 1), // hands that seem not to go back at all: the depth didn't come out
+    about: 'Which way your hands leave the ball. 0° is straight back, low along the ground, and 90° is straight up. In a good takeaway your chest turns and carries your hands back while they stay about pocket high. From behind, how far back they go is an estimate, so face-on video reads this better. The target is a guideline.',
+    good: 'Your hands go back with your turn and stay low.',
+    low: 'Your hands are staying very low and dragging back. The club usually has to be lifted later to catch up.',
+    high: 'Your hands are lifting instead of going back with your turn. That disconnects your arms from your chest, and it often leads to coming over the top.',
+    lowDrills: d('mirror'), highDrills: d('pocketStop', 'towelChest'), draw: 'lift',
   },
   {
     id: 'd-takepost', view: 'dtl', position: 'takeaway', label: 'Posture held', unit: '°', signed: true, range: [-6, 6], margin: 4, cap: 0.92, weight: 0.5, family: 'posture-back', source: 'guide', joints: [...SH, ...HIP],
@@ -416,6 +462,17 @@ export const CHECKS = [
     lowDrills: d('pumpDrill'), highDrills: d('pocket', 'headcover', 'backToTarget'), draw: 'plane',
   },
   {
+    id: 'd-chesthands', view: 'dtl', position: 'downswing', label: 'Hands past your chest', unit: 'in', signed: true, range: [-12, 1.5], margin: 2.5, highOnly: true, when: 'miss', cap: 0.62, weight: 0.9, family: 'over-the-top', source: 'guide', trial: true, joints: [HANDS, 'TSh', 'TEl', ...HIP],
+    value: (c) => c.pastSpine(c.levelDown()),
+    // A second opinion: the hands should also be well in front of the trail bicep. If they aren't, it isn't called a miss.
+    doubt: (c) => (c.pastSpine(c.levelDown()) > 1.5 && c.pastBicep(c.levelDown()) < 5 ? 0.5 : 1),
+    about: 'With your hands chest high coming down, how far they are past the line up the middle of your chest, which from behind looks the same as your spine line. Positive is past it, toward the ball. They should still be behind it here, near your trail bicep. It’s only judged at this moment, because your hands move in front of your chest later in every swing, and it’s only shown when it’s off. The clubhead can still be thrown out when your hands are fine.',
+    good: 'Your hands are still behind your chest line, with room to swing from the inside.',
+    low: 'Your hands are well behind your chest line.',
+    high: 'Your hands are already past your chest line, out toward the ball, while they’re still chest high. They’ve gone out instead of down, which is a sign of coming over the top.',
+    lowDrills: d('pumpDrill'), highDrills: d('pocket', 'pumpDrill', 'backToTarget'), draw: 'chest-line',
+  },
+  {
     id: 'd-downthrust', view: 'dtl', position: 'downswing', label: 'Hip thrust', unit: 'in', range: [-3.5, 1], margin: 1.2, cap: 0.68, weight: 0.9, family: 'thrust', source: 'guide', joints: HIP,
     value: (c) => c.along(c.hip('address'), c.hip('downswing')),
     about: 'How far your hips have moved toward the ball since setup.',
@@ -478,6 +535,7 @@ export const checkById = Object.fromEntries(CHECKS.map((c) => [c.id, c]));
 
 /** "2 in", "36°", "1.4×". Rounded to what one camera can honestly claim. */
 export function formatValue(check, v) {
+  if (check.unit === 'clock') return clock(v);
   if (check.aim) { const r = Math.round(Math.abs(v)); return r === 0 ? 'Square' : `${r}° ${v > 0 ? 'open' : 'closed'}`; }
   const sign = check.signed || check.unit === 'in' ? (v > 0.24 ? '+' : v < -0.24 ? '−' : '') : v < -0.5 ? '−' : '';
   const a = Math.abs(v);
@@ -487,15 +545,17 @@ export function formatValue(check, v) {
   return `${r ? sign : ''}${r}${check.unit}`;
 }
 export function formatRange(check) {
+  if (check.unit === 'clock') return `${clock(check.range[1])} or earlier`;
   if (check.aim) return `within ${check.range[1]}° of parallel`;
   const n = (v) => (check.unit === '×' ? v.toFixed(1) : `${v < 0 ? '−' : ''}${Math.round(Math.abs(v) * (check.unit === 'in' ? 2 : 1)) / (check.unit === 'in' ? 2 : 1)}`);
   const u = check.unit === 'in' ? '\u00a0in' : check.unit; // no break before the unit
   if (check.unit === '°' && check.range[1] === 180) return `${n(check.range[0])}° or more`;
+  if (check.highOnly) return `${n(check.range[1])}${u} or less`;
   return `${n(check.range[0])} to ${n(check.range[1])}${u}`;
 }
 const AT = { address: 'at address', takeaway: 'in the takeaway', backswing: 'in the backswing', top: 'at the top', transition: 'in transition', downswing: 'in the downswing', impact: 'at impact', follow: 'in the follow-through', finish: 'at the finish' };
 /** A check with where it's read: "Hip sway at the top". Not repeated when the name already says it, like "Takeaway path". */
-export const checkTitle = (check) => (check.label.toLowerCase().startsWith(check.position) ? check.label : `${check.label} ${AT[check.position]}`);
+export const checkTitle = (check) => (check.unit === 'clock' || check.label.toLowerCase().startsWith(check.position) ? check.label : `${check.label} ${AT[check.position]}`);
 /** Which way a distance points, in words. */
 export function direction(check, v) {
   if (check.unit !== 'in' || Math.abs(v) < 0.25) return '';

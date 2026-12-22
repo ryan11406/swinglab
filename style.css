@@ -128,7 +128,8 @@ select, input[type="number"] { font: inherit; font-weight: 600; color: var(--cha
 
 /* alignment stick on the live camera */
 .cam .stickview { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.cam .stickchip { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--bottom) + 128px); min-height: 44px; padding: 0 18px; border-radius: 22px; background: #000a; color: #fff; font-weight: 650; border: 1px solid #fff6; z-index: 6; }
+.cam .camchips { position: absolute; left: 0; right: 0; bottom: calc(var(--bottom) + 128px); z-index: 6; display: flex; justify-content: center; gap: 10px; pointer-events: none; } .cam .camchips > * { pointer-events: auto; }
+.cam .stickchip { min-height: 44px; padding: 0 18px; border-radius: 22px; background: #000a; color: #fff; font-weight: 650; border: 1px solid #fff6; }
 .cam .stickchip.on { background: var(--sky); color: #10211f; border-color: var(--sky); }
 .cam .taplayer { position: absolute; inset: 0; z-index: 5; cursor: crosshair; }
 
@@ -195,7 +196,7 @@ select, input[type="number"] { font: inherit; font-weight: 600; color: var(--cha
 .cam .lastshot { position: absolute; left: 14px; right: 14px; bottom: calc(var(--bottom) + 122px); z-index: 6; display: grid; gap: 8px; background: #0a1716e6; border-radius: 20px; padding: 12px; } .cam .lastshot[hidden] { display: none; }
 .lastshot p { text-align: center; font-weight: 650; } .lastshot .shots button { min-height: 52px; font-size: 18px; } .lastshot .toss { min-height: 64px; border-radius: 15px; border: 2px solid #ffffff59; text-align: center; font-weight: 750; font-size: 19px; }
 .cam.session .headline { grid-template-columns: 64px 1fr 64px; } .cam.session .headline #flip { justify-self: end; } .cam.session .headline #end { width: 64px; }
-.cam.session .stickchip { bottom: auto; top: calc(var(--top) + 84px); }
+.cam.session .camchips { bottom: auto; top: calc(var(--top) + 84px); }
 
 /* Settings: Advanced */
 .adv { margin-top: 30px; border-top: 1px solid var(--line); padding-top: 10px; } .adv > summary { font-size: 20px; color: var(--chalk); min-height: 44px; display: flex; align-items: center; } .adv h2:first-of-type { margin-top: 14px; }
@@ -239,3 +240,21 @@ details.drill { border-top: 0 !important; margin-top: 0 !important; padding: 0 !
 .keybox summary { display: flex; align-items: center; } .keybox summary::before { flex: none; }
 .picks .choice { grid-auto-columns: auto; } .picks .choice button { padding: 0 8px; }
 .setlist + p { margin-top: 12px; } .onlist { border-top: 0; margin-top: 4px; }
+
+/* A reading that isn't solid */
+.rough { display: inline-block; padding: 0 7px; border-radius: 7px; background: var(--line); color: var(--chalk); font-size: 13px; font-weight: 650; line-height: 1.55; }
+
+/* Start here */
+.card.start h3 { font-size: 22px; letter-spacing: -0.015em; margin: 2px 0 6px; } .sum { margin-top: 12px; border-top: 0; }
+
+/* Drill: how many in a row */
+.cam .streak { position: absolute; left: 0; right: 0; top: calc(var(--top) + 142px); z-index: 4; display: grid; justify-items: center; text-align: center; pointer-events: none; text-shadow: 0 2px 12px #000; }
+.streak b { font-size: 120px; line-height: 0.95; font-weight: 800; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; } .streak span { font-size: 18px; font-weight: 650; line-height: 1.3; }
+.lastshot .again { min-height: 48px; border-radius: 13px; background: #2c4d62; text-align: center; font-weight: 700; }
+
+/* Outdoor mode: for bright sun */
+.outdoor { --pine: #000; --deep: #000; --rise: #1f2b29; --line: #6d8a83; --chalk: #fff; --mute: #dbe8e2; --sky: #a9d8ff; --good: #8dffb0; --work: #ffd23f; --issue: #ff8f7d; --unsure: #cfdcd6; }
+.outdoor #tabs { background: #000; } .outdoor #sheet .panel { background: #0d1514; } .outdoor .small, .outdoor td small, .outdoor .setrow small, .outdoor .check .d { font-size: 17px; }
+.outdoor .main { min-height: 66px; font-size: 21px; } .outdoor .second { min-height: 62px; font-size: 19px; border: 2px solid var(--line); } .outdoor .shots button, .outdoor .shots.mini button { min-height: 60px; font-size: 19px; border: 2px solid var(--line); }
+.outdoor .setrow { min-height: 64px; } .outdoor .choice { border: 2px solid var(--line); } .outdoor .choice button { min-height: 54px; } .outdoor .toggles button { min-height: 54px; font-size: 16px; } .outdoor #tabs button { font-size: 14px; }
+.outdoor .cam .say { font-size: 28px; } .outdoor .cam .say small { font-size: 19px; } .outdoor .cam .lastshot { background: #000; border: 2px solid #fff; }

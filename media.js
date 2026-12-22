@@ -1,6 +1,7 @@
 // Reading frames out of a video, and recording from the camera.
 import { startPose, restartPose, detect } from './pose.js';
-import { analyze, findSwings, clamp, median, POSITIONS } from './engine.js';
+import { analyze, measure, makeContext, findSwings, clamp, median, POSITIONS } from './engine.js';
+import { findShafts, shaftAtP2, VIEWPORT } from './clubfind.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const once = (el, ev, ms = 8000) => new Promise((ok, no) => {
@@ -243,9 +244,45 @@ export async function analyzeClip(blob, { view, hand, heightIn, range, scan, sti
     step(0.94, 'Measuring each position');
     const thumbs = {};
     for (const name of POSITIONS) thumbs[name] = await still(v, r.track[r.pos[name]].t);
+    if (r.ok && view === 'dtl') {
+      step(0.98, 'Looking for the club');
+      const shaft = await findClub(v, r.track, r.pos, { hand, heightIn, stopped }).catch(() => null); stop();
+      if (shaft) {
+        Object.assign(r, { shaft }, measure(r.track, r.pos, { ...opts, realFps: r.realFps, quality: r.problems, timing: r.timing, shaft }));
+        if (shaft.to) thumbs.club = await still(v, r.track[shaft.i].t);
+      }
+    }
     step(1, 'Done');
     return { ...r, thumbs, width, fps, duration: clip.duration };
   } finally { clip.close(); }
+}
+
+/**
+ * Looks for the club around P2 in an open video, down the line. Returns { i, from, to, inches } in picture heights, with i
+ * the frame it was seen in, { none: true } if it looked and nothing was clearly inside, or null when you're too small in
+ * the picture to look.
+ */
+export async function findClub(v, track, pos, { hand = 'right', heightIn = 70, stopped = () => false } = {}) {
+  const c = makeContext(track, pos, { view: 'dtl', hand, heightIn }), V = VIEWPORT, away = -c.sign, H = v.videoHeight, pxIn = H / c.inch;
+  if (pxIn < 4.5) return null;
+  // From a third of the way into the takeaway to halfway up to lead-arm-level, wherever the shaft passes level.
+  const a = Math.round(pos.address + (pos.takeaway - pos.address) * 0.35), b = Math.round(pos.takeaway + (pos.backswing - pos.takeaway) * 0.5), ks = [];
+  const gap = Math.max(1, Math.ceil((b - a) / 14)); for (let k = a; k <= b; k += gap) ks.push(k);
+  if (ks.length < 5) return null;
+  const mid = c.hands('takeaway'), left = away < 0 ? V.back : V.front, x0 = mid[0] * H - left * pxIn, y0 = mid[1] * H - V.up * pxIn;
+  const cv = document.createElement('canvas'); cv.width = (V.back + V.front) * V.perIn; cv.height = (V.up + V.down) * V.perIn;
+  const g = cv.getContext('2d', { willReadFrequently: true }), k = V.perIn / pxIn, frames = [];
+  g.imageSmoothingQuality = 'high';
+  for (const i of ks) {
+    if (stopped()) return null;
+    await seek(v, track[i].t);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#777'; g.fillRect(0, 0, cv.width, cv.height);
+    g.setTransform(k, 0, 0, k, -x0 * k, -y0 * k); g.drawImage(v, 0, 0);
+    const h = c.hands(i); frames.push({ img: g.getImageData(0, 0, cv.width, cv.height), hands: [(h[0] * H - x0) * k, (h[1] * H - y0) * k] });
+  }
+  const p = shaftAtP2(findShafts(frames, { away })); if (!p) return { none: true };
+  const back = ([x, y]) => [(x / k + x0) / H, (y / k + y0) / H], i = ks[p.k], to = back(p.to);
+  return { i, from: back(p.from), to, inches: (c.hands(i)[0] - to[0]) * c.sign * c.inch };
 }
 
 /** A small picture of one moment. */
@@ -399,6 +436,7 @@ export function pickVoice(voices, lang = 'en-US') {
   return own.find((v) => same(v) && v.default) || own.find(same) || own.find((v) => v.default) || own[0] || null;
 }
 export const voice = {
+  rate: 1, volume: 1, // set from your choices in Settings
   get supported() {
     if (!synth || !globalThis.SpeechSynthesisUtterance) return false;
     const all = synth.getVoices(); // empty until the phone has loaded them, which is fine: it then uses its own default
@@ -427,7 +465,7 @@ export const voice = {
       try {
         const v = pickVoice(synth.getVoices());
         if (v) u.voice = v;
-        u.lang = v?.lang || 'en-US'; u.rate = 1; u.volume = 1;
+        u.lang = v?.lang || 'en-US'; u.rate = this.rate; u.volume = this.volume;
         u.onstart = () => { started = true; }; u.onend = () => end(true); u.onerror = () => end(false);
         speech = mine; synth.resume(); synth.speak(u);
         // Stuck speech must never hold anything up.

@@ -19,6 +19,10 @@ export const KNOTS = {
   arm:    [19,  45,   90,  150,  138,   90,   10,  -50, -150], // top: hands about head height, as in a typical tour iron
   ext:    [1,    1,    1,    1,    1,    1,    1,    1,  0.72],
   plane:  [14,  18,   28,   36,   36,   32,   16,   22,   40],
+  // How far the arms work across the chest, away from the ball. Without it the hands come down well past the spine line,
+  // which is over the top. Set so that with the lead arm level coming down, the hands are a few inches behind that line,
+  // as measured from a tour player filmed down the line, and so the takeaway goes nearly straight back.
+  across: [0, 0.1, 0.56, 0.16, 0.36, 0.65, 0.04,    0,    0],
   club:   [2,   80,  165,  262,  254,  190,    0,  -85, -235],
   heel:   [0,    0,    0,    0,    0,  0.01, 0.04, 0.09, 0.2],
 };
@@ -80,7 +84,7 @@ export function golferAt(t, change = {}) {
   const leadSh = add(chest, shAxis, LEN.shoulder), trailSh = add(chest, shAxis, -LEN.shoulder);
 
   const pl = q('plane') * DEG, down = [0, -Math.cos(pl), Math.sin(pl)];
-  const dir = (deg) => add([-Math.sin(deg * DEG), 0, 0], down, Math.cos(deg * DEG));
+  const dir = (deg) => norm(add(add([-Math.sin(deg * DEG), 0, 0], down, Math.cos(deg * DEG)), [0, 0, -1], q('across')));
   const reach = (LEN.upper + LEN.fore) * 0.995 * q('ext');
   const hands = add(leadSh, dir(q('arm')), reach);
   const lead = twoBone(leadSh, hands, LEN.upper, LEN.fore, [0.2, -1, -0.3]);

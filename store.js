@@ -63,6 +63,15 @@ export async function deleteSwing(id) {
 /** Tags a shot 'good' or 'bad', or clears it with null. */
 export const tagSwing = (id, shot) => run(['swings'], 'readwrite', (s) => { const r = s.get(id); r.onsuccess = () => { if (r.result) s.put({ ...r.result, shot }, id); }; });
 
+/** Changes a few fields on saved swings, leaving the rest alone. */
+export const patchSwings = (ids, patch) => run(['swings'], 'readwrite', (s) => { for (const id of ids) { const r = s.get(id); r.onsuccess = () => { if (r.result) s.put({ ...r.result, ...patch }, id); }; } });
+
+/** How many swings aren't in a backup yet, when that's enough to be worth a reminder. Otherwise 0. last: when you last saved one. */
+export function backupDue(swings, last = 0, now = Date.now()) {
+  const fresh = swings.filter((s) => s.date > (last || 0)).length;
+  return fresh >= 30 || (fresh >= 10 && now - (last || 0) > 14 * 864e5) ? fresh : 0;
+}
+
 /**
  * Which videos a cleanup may delete: ones where every swing cut from them is older than `days` and has all its key
  * frames. videos: [{ key, size }]. Swings, results, joint positions and key frames are never part of it.

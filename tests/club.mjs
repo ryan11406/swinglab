@@ -1,0 +1,152 @@
+// Tests for the takeaway and downswing hand checks, finding the club at P2, drills, framing help, warm-ups and reminders.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { simulate } from './sim.js';
+import * as E from '../engine.js';
+import * as T from '../trends.js';
+import { CHECKS, checkById, formatValue, formatRange } from '../checks.js';
+import { spokenCall, drillResult, drillStep, framing, phoneTilt, FramingHelp, TOPICS, muted } from '../coach.js';
+import { findShafts, shaftAtP2, insideAngle, clock } from '../clubfind.js';
+import { swingNarrative } from '../story.js';
+import { backupDue } from '../store.js';
+
+const bump = (a, b, v) => (t) => (t < a || t > b ? 0 : v * Math.sin(((t - a) / (b - a)) * Math.PI));
+const swing = (o = {}, extra = {}) => {
+  const view = o.view || 'dtl', fps = o.fps || 60, { frames, width } = simulate({ view, noise: 0.002, ...o, fps });
+  return E.analyze(frames, { view, hand: o.hand || 'right', heightIn: 70, width, srcFps: fps, luma: 120, ...extra });
+};
+const get = (r, id) => r.results.find((q) => q.id === id);
+
+// ───────────── hands at chest height ─────────────
+test('hands past the chest only shows on a swing that does it, at both frame rates and for both hands', () => {
+  for (const fps of [60, 240]) for (const hand of ['right', 'left']) for (let k = 0; k < 8; k++) {
+    const good = get(swing({ fps, hand, seed: 3 + k * 7 }), 'd-chesthands'), bad = get(swing({ fps, hand, seed: 3 + k * 7, change: { across: bump(0.86, 1.14, -0.4) } }), 'd-chesthands');
+    assert.equal(good.status, 'good'); assert.equal(good.quiet, true, 'kept off the screen');
+    assert.equal(bad.status, 'issue', `${bad.value}`); assert.equal(bad.quiet, undefined, 'shown');
+  }
+});
+test('it reads the same at 60 and 240 frames a second, because it’s worked out between frames', () => {
+  const v = (fps) => get(swing({ fps, noise: 0, change: { across: bump(0.86, 1.14, -0.3) } }), 'd-chesthands').value;
+  assert.ok(Math.abs(v(60) - v(240)) < 1, `${v(60)} ${v(240)}`);
+});
+test('quiet checks stay out of the list, the ranking and the summary, and hands well behind the line are never a fault', () => {
+  const r = swing(); assert.ok(!E.shown(r).some((q) => q.id === 'd-chesthands')); assert.ok(!r.priorities.includes('d-chesthands'));
+  assert.equal(E.judge(-40, [-12, 1.5], 2.5, true).status, 'good');
+});
+
+// ───────────── takeaway ─────────────
+test('takeaway: hands out and hands lifting are told apart', () => {
+  const ok = swing(), out = swing({ change: { plane: bump(0, 0.6, 22) } }), up = swing({ change: { ext: bump(0, 0.55, -0.25) } });
+  for (const id of ['d-takehands', 'd-taketoes', 'd-takelift']) assert.equal(get(ok, id).status, 'good', id);
+  assert.notEqual(get(out, 'd-takehands').status, 'good'); assert.notEqual(get(out, 'd-taketoes').status, 'good'); assert.equal(get(out, 'd-takelift').status, 'good');
+  assert.notEqual(get(up, 'd-takelift').status, 'good'); assert.equal(get(up, 'd-takehands').status, 'good');
+});
+test('lifting reads about the same from either angle', () => {
+  const a = get(swing({ fps: 240 }), 'd-takelift').value, b = get(swing({ view: 'face', fps: 240 }), 'f-takelift').value;
+  assert.ok(Math.abs(a - b) < 9, `${a} ${b}`);
+  assert.notEqual(get(swing({ view: 'face', change: { ext: bump(0, 0.55, -0.25) } }), 'f-takelift').status, 'good');
+});
+
+// ───────────── the club at P2 ─────────────
+// A drawn takeaway: grass, a body, a mat edge and a stick that stay put, and a shaft that sweeps up through level.
+let sd = 5; const rnd = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+const drawn = ({ inside = 0, away = -1, steps = [-55, -40, -26, -13, 0, 13, 26, 40, 55] } = {}) => {
+  const W = 308, H = 252, per = 7, hands = [away < 0 ? 252 : 56, 126];
+  return steps.map((up) => {
+    const data = new Uint8ClampedArray(W * H * 4), L = 32 * per * Math.sin((inside * Math.PI) / 180), a = (up * Math.PI) / 180;
+    const g = [hands[0], hands[1] + 3 * per], tip = [g[0] + away * L * Math.cos(a), g[1] - L * Math.sin(a)];
+    const near = (x, y, p, q, w) => { const dx = q[0] - p[0], dy = q[1] - p[1], k = Math.max(0, Math.min(1, ((x - p[0]) * dx + (y - p[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - p[0] - k * dx, y - p[1] - k * dy) < w; };
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let c = [96, 140, 80];
+      if (near(x, y, [hands[0] + away * 60, 20], [hands[0] + away * 75, 235], 38)) c = [120, 122, 124]; // shorts and legs
+      if (y > 225 && y < 229) c = [215, 215, 205]; // a stick on the ground, always there
+      if (near(x, y, [hands[0] + away * 8, 0], hands, 10)) c = [200, 150, 120]; // forearm
+      if (inside && near(x, y, g, tip, 1.6)) c = [205, 205, 202];
+      const n = (rnd() - 0.5) * 10, i = (y * W + x) * 4; data[i] = c[0] + n; data[i + 1] = c[1] + n; data[i + 2] = c[2] + n; data[i + 3] = 255;
+    }
+    return { img: { data, width: W, height: H }, hands };
+  });
+};
+test('a club well inside is found and measured, for both hands', () => {
+  for (const away of [-1, 1]) for (const inside of [25, 34, 45]) {
+    const p = shaftAtP2(findShafts(drawn({ inside, away }), { away }));
+    assert.ok(p, `${inside}° found`); assert.ok(Math.abs(insideAngle(p.length) - inside) < 7, `${inside}° read ${insideAngle(p.length)}`);
+    assert.ok(Math.abs(p.angle) < 8, 'the frame where the shaft is level');
+  }
+});
+test('on line, nearly on line or no club: nothing is claimed', () => {
+  for (const inside of [0, 4, 9]) for (let k = 0; k < 4; k++) assert.equal(shaftAtP2(findShafts(drawn({ inside }))), null, `${inside}°`);
+});
+test('one stray line in a single frame isn’t a club', () => {
+  const f = drawn({ inside: 0 }), one = drawn({ inside: 34 }); f[4] = one[4];
+  assert.equal(shaftAtP2(findShafts(f)), null);
+});
+test('the club check: clock times, only shown when it’s inside, and not seen isn’t a reading', () => {
+  assert.deepEqual([0, 15, 30, 44, -30].map(clock), ['3:00', '3:30', '4:00', '4:30', '2:00']);
+  const c = checkById['d-p2club']; assert.equal(formatValue(c, 31), '4:00'); assert.equal(formatRange(c), '3:30 or earlier');
+  assert.equal(get(swing(), 'd-p2club'), undefined, 'never looked');
+  const bad = get(swing({}, { shaft: { i: 1, inches: 18 } }), 'd-p2club'), none = get(swing({}, { shaft: { none: true } }), 'd-p2club');
+  assert.equal(bad.status, 'issue'); assert.equal(bad.quiet, undefined);
+  assert.ok(none.quiet && none.unseen);
+  const sw = (r, k) => ({ id: `${k}`, date: k, view: 'dtl', results: [r] });
+  assert.equal(T.readings([sw(bad, 1), sw(none, 2)], 'd-p2club').length, 1, 'no made-up number in Trends');
+  assert.equal(T.focus([sw(bad, 1), sw(none, 2), sw(none, 3)]).items[0].n, 3, 'but it counts as a swing that didn’t miss');
+  assert.equal(get(swing({}, { shaft: { i: 1, inches: 2, by: 'you' } }), 'd-p2club').quiet, undefined, 'your own mark is always shown');
+});
+test('the summary never calls hands moving out an outside takeaway, and names the club only when it was seen', () => {
+  const r = (id, side) => ({ id, position: 'takeaway', status: 'issue', side, level: 'high', severity: 2 });
+  const hands = swingNarrative({ view: 'dtl', results: [r('d-takehands', 'high')] }).join(' '), club = swingNarrative({ view: 'dtl', results: [r('d-takehands', 'high'), r('d-p2club', 'high')] }).join(' ');
+  assert.ok(!/outside takeaway/.test(hands) && /check the club/.test(hands)); assert.ok(/too far inside/.test(club));
+});
+
+// ───────────── what gets said ─────────────
+const reads = (off = {}) => CHECKS.filter((c) => c.view === 'dtl').map((c) => ({ id: c.id, position: c.position, value: 0, conf: 0.6, level: 'medium', status: off[c.id] ? 'issue' : 'good', severity: off[c.id] ? 2 : 0, side: off[c.id] ? 'high' : null }));
+test('new checks are shown but not spoken until they’re switched on, and block "Good swing"', () => {
+  for (const id of ['d-p2club', 'd-takelift', 'd-taketoes', 'd-chesthands']) {
+    const q = spokenCall({ view: 'dtl', results: reads({ [id]: 1 }) });
+    assert.equal(q.kind, 'quiet', id); assert.deepEqual(q.held, [id]);
+    assert.equal(spokenCall({ view: 'dtl', results: reads({ [id]: 1 }) }, { fresh: true }).kind, 'miss', id);
+  }
+});
+test('a topic switched off is kept quiet, and never turned into "Good swing"', () => {
+  const s = { view: 'dtl', results: reads({ 'd-ott': 1 }) };
+  assert.equal(spokenCall(s, { mute: ['back'] }).kind, 'miss'); assert.equal(spokenCall(s, { mute: ['down'] }).kind, 'quiet');
+  const families = Object.values(TOPICS).flatMap((t) => t[1]); assert.equal(new Set(families).size, families.length);
+  assert.equal(muted(checkById['d-p2club'], ['back']), true);
+});
+test('drill streaks: clear hits add, clear misses reset, anything unsure leaves it alone', () => {
+  const one = (o) => [{ id: 'd-takehands', level: 'high', status: 'good', severity: 0, ...o }], kind = (o) => drillResult(one(o), 'd-takehands');
+  assert.deepEqual([kind(), kind({ status: 'work', severity: 0.3 }), kind({ status: 'issue', severity: 2, side: 'high' }), kind({ level: 'low' }), kind({ shaky: true }), drillResult([], 'd-takehands')], ['hit', 'close', 'miss', 'unsure', 'unsure', 'unsure']);
+  let n = 0; const said = []; for (const k of ['hit', 'hit', 'close', 'unsure', 'hit', 'miss']) { const q = drillStep(n, k, { id: 'd-takehands', side: 'high' }); n = q.streak; said.push(q.text); }
+  assert.deepEqual(said, ['Got it', '2 in a row', 'Close', '', '3 in a row', 'Hands in going back']); assert.equal(n, 0);
+});
+
+// ───────────── getting in the picture ─────────────
+test('framing help names what’s wrong, waits before speaking and doesn’t nag', () => {
+  const { frames, width } = simulate({ view: 'dtl', fps: 10 }), p = frames[0].p, L = E.legLength(frames);
+  assert.equal(framing(p, width, L), null); assert.equal(framing(null, width, L), 'Step into the picture');
+  assert.equal(framing(p.map((q) => [q[0], q[1] + 0.09, q[2]]), width, L), 'Your feet are out of the picture');
+  assert.equal(framing(p, width, 0.15), 'Move the phone closer');
+  const h = new FramingHelp(), said = []; for (let t = 0; t < 60; t += 0.1) { const q = h.push(t, 'Move the phone back'); if (q) said.push(t); }
+  assert.equal(said.length, 2); assert.ok(said[0] >= 2.4 && said[1] - said[0] >= 6.9);
+});
+test('phone tilt reads the same on iPhone and Android, whose sensors have opposite signs', () => {
+  const g = (pitch, roll = 0) => { const a = (pitch * Math.PI) / 180, b = (roll * Math.PI) / 180; return { x: 9.8 * Math.sin(b), y: 9.8 * Math.cos(a) * Math.cos(b), z: 9.8 * Math.sin(a) }; };
+  const flip = (q) => ({ x: -q.x, y: -q.y, z: -q.z });
+  for (const f of [(q) => q, flip]) assert.deepEqual([phoneTilt(f(g(2))), phoneTilt(f(g(15))), phoneTilt(f(g(-15))), phoneTilt(f(g(0, 12)))], [null, 'The phone is tilted down', 'The phone is tilted up', 'The phone is leaning sideways']);
+  assert.equal(phoneTilt(undefined), null); assert.equal(phoneTilt({ x: null, y: null, z: null }), null);
+});
+
+// ───────────── which swings count ─────────────
+test('warm-ups, drills and tour players stay out of trends; the best swing is the marked one, or the cleanest good shot', () => {
+  const s = (id, o = {}) => ({ id, date: +id, view: 'dtl', club: 'iron', hand: 'right', results: [{ id: 'd-early', level: 'high', severity: o.sev || 0 }], ...o });
+  const all = [s('1', { shot: 'good', sev: 2 }), s('2', { shot: 'good', sev: 0.5 }), s('3', { warmup: true }), s('4', { tour: true, shot: 'good' })];
+  assert.deepEqual(T.counted(all).map((q) => q.id), ['1', '2']);
+  assert.equal(T.bestSwing(all, { view: 'dtl' }).id, '2'); assert.equal(T.bestSwing([...all, s('5', { best: true, sev: 2.5 })], { view: 'dtl' }).id, '5');
+  assert.equal(T.bestSwing(all, { view: 'face' }), null);
+});
+test('the backup reminder waits for enough new swings', () => {
+  const day = 864e5, now = 100 * day, made = (n, age) => Array.from({ length: n }, () => ({ date: now - age * day }));
+  assert.equal(backupDue(made(9, 1), 0, now), 0); assert.equal(backupDue(made(12, 1), 0, now), 12);
+  assert.equal(backupDue(made(12, 1), now - 3 * day, now), 0, 'backed up three days ago'); assert.equal(backupDue(made(31, 1), now - 3 * day, now), 31);
+});

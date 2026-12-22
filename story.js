@@ -20,8 +20,8 @@ const list = (xs) => (xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join
  */
 export function swingStory(swing) {
   const club = swing.club || 'iron';
-  const sure = swing.results.filter((r) => r.level !== 'low');
-  const unsure = swing.results.length - sure.length;
+  const read = swing.results.filter((r) => !r.quiet), sure = read.filter((r) => r.level !== 'low');
+  const unsure = read.length - sure.length;
   const get = (id) => sure.find((r) => r.id === id);
   const off = (id, side) => { const r = get(id); return !!r && r.status !== 'good' && (!side || r.side === side); };
   const fine = (id) => get(id)?.status === 'good';
@@ -40,10 +40,10 @@ export function swingStory(swing) {
   // How the pieces fit together. Only patterns the readings clearly show.
   const links = [];
   if (swing.view === 'dtl') {
-    const steepBack = off('d-takehands', 'high') || off('d-backplane', 'high') || off('d-topplane', 'high');
+    const steepBack = off('d-takehands', 'high') || off('d-taketoes', 'high') || off('d-takelift', 'high') || off('d-backplane', 'high') || off('d-topplane', 'high');
     const flatBack = off('d-backplane', 'low') || off('d-topplane', 'low');
-    const overTop = off('d-ott', 'high') || off('d-path', 'high');
-    const insideDown = get('d-ott') && !off('d-ott', 'high');
+    const overTop = off('d-ott', 'high') || off('d-path', 'high') || off('d-chesthands', 'high');
+    const insideDown = get('d-ott') && !overTop;
     const standsUp = off('d-early', 'high') || off('d-downthrust', 'high') || off('d-impactposture', 'low'), creeps = off('d-topthrust', 'high');
     if (steepBack && overTop) links.push('Your hands go back steep and come down steeper: the backswing sets up the over-the-top move. Fixing the backswing makes the downswing easier to fix.');
     else if (steepBack && insideDown) links.push('Your hands go out and up going back, then drop back inside on the way down. That loop is why you aren’t coming over the top, but it’s a compensation, and it needs good timing.');
@@ -88,7 +88,7 @@ export function swingStory(swing) {
  * Clauses whose checks weren't read confidently are left out rather than guessed.
  */
 export function swingNarrative(swing) {
-  const sure = swing.results.filter((r) => r.level !== 'low');
+  const sure = swing.results.filter((r) => r.level !== 'low' && !r.quiet);
   const get = (id) => sure.find((r) => r.id === id);
   const has = (...ids) => ids.some((id) => get(id));
   const off = (id, side) => { const r = get(id); return !!r && r.status !== 'good' && (!side || r.side === side); };
@@ -104,19 +104,22 @@ export function swingNarrative(swing) {
       out.push(`You set up in ${posture || 'your usual posture'}${aim.length ? `, with your ${join(aim)} to your target line` : has('d-shoulders', 'd-hips', 'd-feet') ? ', lined up square' : ''}.${aim.some((a) => a.startsWith('shoulders open')) ? ' Open shoulders make an out-to-in, over-the-top swing more likely.' : ''}`);
     }
     // Going back
-    const take = !has('d-takehands') ? null : off('d-takehands', 'high') ? 'outside' : off('d-takehands', 'low') ? 'inside' : 'on a neutral line';
+    // Hands, not the club: hands that push out usually leave the clubhead behind them, inside. So never "an outside takeaway".
+    const out1 = off('d-takehands', 'high') || off('d-taketoes', 'high'), lifts = off('d-takelift', 'high');
+    const take = !has('d-takehands', 'd-taketoes') ? null : out1 ? 'out' : off('d-takehands', 'low') ? 'in' : 'straight';
     const steep = off('d-backplane', 'high') || off('d-topplane', 'high'), flat = off('d-backplane', 'low') || off('d-topplane', 'low');
     const plane = !has('d-backplane', 'd-topplane') ? null : steep ? 'swing up steep, with your arms lifting above your shoulder line' : flat ? 'swing around flat, with your hands low and behind you' : 'swing up on plane';
     const lostBack = off('d-takepost') || off('d-backposture') || off('d-topposture'), creep = off('d-topthrust', 'high');
     if (take || plane) {
       const extra = creep ? ', and your hips already start creeping toward the ball' : lostBack ? ', and your posture changes on the way up' : has('d-backposture', 'd-topposture') ? ', and you keep your posture' : '';
-      out.push(`${take ? (take === 'on a neutral line' ? 'You take it away on a neutral line' : `You have an ${take} takeaway`) : 'Going back you'}${plane ? `${take ? ' and ' : ' '}${plane}` : ''}${extra}.`);
+      const start = { out: `Your hands push out toward the ball${lifts ? ' and lift' : ''} in the takeaway`, in: 'Your hands pull inside, in behind you, in the takeaway', straight: lifts ? 'Your hands lift in the takeaway instead of going back with your turn' : 'Your hands start back nearly straight' }[take];
+      out.push(`${take ? start : 'Going back you'}${plane ? `${take ? ', and you ' : ' '}${plane}` : ''}${extra}.${off('d-p2club', 'high') ? ' By the time the shaft is level, the club is too far inside, wrapped behind you.' : take === 'out' ? ' Hands that go out often leave the clubhead whipped inside behind them, so check the club on the video.' : ''}`);
     }
     // Coming down
-    if (has('d-ott', 'd-path', 'd-pocket')) {
-      const ott = off('d-ott', 'high') || off('d-path', 'high'), drop = off('d-ott', 'low'), path = has('d-ott', 'd-path');
+    if (has('d-ott', 'd-path', 'd-pocket', 'd-chesthands')) {
+      const chest = off('d-chesthands', 'high'), ott = off('d-ott', 'high') || off('d-path', 'high'), drop = off('d-ott', 'low'), path = has('d-ott', 'd-path');
       const pk = !has('d-pocket') ? null : off('d-pocket', 'high') ? 'out' : off('d-pocket', 'low') ? 'down' : 'pocket';
-      const loop = (take === 'outside' || steep) && path && !ott;
+      const loop = (take === 'out' || steep) && path && !ott && !chest;
       const parts = [];
       // The first move down: the "drop your hands to your trail pocket" feel.
       if (pk === 'pocket') parts.push('Your first move from the top drops your hands toward your trail pocket, the move that shallows the club.');
@@ -129,8 +132,9 @@ export function swingNarrative(swing) {
           : pk ? 'They come down just under the way they went up, so you swing from the inside rather than over the top.'
           : 'From the top you drop your hands into the slot, just under the way they went up, so the club shallows a little and you swing from the inside instead of over the top.');
       }
-      if (loop) parts.push(`That makes it a loop: ${take === 'outside' ? 'out and up' : 'up steep'} going back, then dropping back inside coming down. It saves you from coming over the top, but it’s a compensation that needs good timing.`);
-      if (take === 'inside' && ott) parts.push('Whipping it inside and then coming over the top is one of the most common patterns in golf.');
+      if (chest) parts.push('With your hands still chest high they’re already past your chest line, out toward the ball, which is a sign of coming over the top.');
+      if (loop) parts.push(`That makes it a loop: ${take === 'out' ? 'out and up' : 'up steep'} going back, then dropping back inside coming down. It saves you from coming over the top, but it’s a compensation that needs good timing.`);
+      if (take === 'in' && (ott || chest)) parts.push('Whipping it inside and then coming over the top is one of the most common patterns in golf.');
       out.push(parts.join(' '));
     }
     // Impact

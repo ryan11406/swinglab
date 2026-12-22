@@ -184,7 +184,9 @@ export function locateSwings(frames, L = legLength(frames)) {
   const hi = [...h].sort((x, y) => y - x)[1];
   // Lowest working height. Teeing up a ball or standing with arms hanging puts the hands far below address,
   // so don't let those set the bar: address and impact sit about 1.1 to 1.2 leg-lengths below the highest point.
-  const lo = Math.max(quantile(h, 0.05), hi - 1.3);
+  // Address is about -0.6 from either angle, so anything much lower is something else. Face-on, where the top reads
+  // lower, that second limit is what keeps teeing up from hiding the swing.
+  const lo = Math.max(quantile(h, 0.05), hi - 1.3, -0.72);
   if (hi - lo < 0.42 || hi < -0.15) return [];
   // A high finish can sit well above the top of the backswing, so cap the span the thresholds are drawn from.
   const span = Math.min(hi - lo, 0.95), highAt = lo + 0.66 * span, lowAt = lo + 0.42 * span;
@@ -430,6 +432,9 @@ export function checkQuality(track, pos, { view, hand, luma = 120, coverage = 1,
 
 // ───────────── measuring ─────────────
 
+/** The readings to show for a swing. Checks that only appear when something is wrong are left out when nothing is. */
+export const shown = (swing) => swing.results.filter((r) => !r.quiet);
+
 const FAST = new Set(['transition', 'downswing', 'impact', 'follow']);
 export const confidenceLevel = (c) => (c >= 0.7 ? 'high' : c >= 0.45 ? 'medium' : 'low');
 
@@ -455,7 +460,7 @@ export function stickAim(stick, { width = 9 / 16, hand = 'right' } = {}) {
   return deg(Math.atan((-(hand === 'left' ? -1 : 1) * (vx - cx) * Math.cos(tilt)) / FOCAL));
 }
 
-export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, width = 9 / 16, stick = null }) {
+export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, width = 9 / 16, stick = null, corrected = {}, shaft = null, club = 'iron' }) {
   const R = roles(hand), sign = hand === 'left' ? -1 : 1, L = legLength(track);
   const inch = (0.491 * heightIn) / L; // hip to ankle is about 49% of height
   let setup = null;
@@ -465,6 +470,7 @@ export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, w
   const head = (n) => mid(pt(n, 'LEar'), pt(n, 'TEar')), hands = (n) => bestOf(pt(n, 'LWr'), pt(n, 'TWr'));
   const along = (a, b) => (b[0] - a[0]) * sign * inch; // toward the target face-on, toward the ball down the line
   const world = (n, j) => at(n).w?.[R[j]];
+  const toes = () => mid(pt('address', 'LTo'), pt('address', 'TTo')); // where you planted them: the trail foot can roll later
   /**
    * How far the hands moved sideways between two moments, following the same wrist in both. Down the line the lead
    * wrist is often hidden at setup and seen later, and the wrists are a few inches apart on the grip: switching from
@@ -476,6 +482,49 @@ export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, w
     for (const j of ['LWr', 'TWr']) { const k = clear(pt(a, j)) * clear(pt(b, j)); sum += k * along(pt(a, j), pt(b, j)); total += k; }
     return sum / total;
   };
+
+  /**
+   * Which way the hands leave the ball, in degrees: 0 is straight back along the ground, 90 is straight up. Face-on both
+   * are read from the picture. Down the line your hands go back toward the camera, which the picture can't show and which
+   * makes them look higher than they are, so both come from the estimated 3D pose. `far` is how far back, in inches.
+   * Follows the same wrist throughout.
+   */
+  const handsLeave = (a, b) => {
+    const clear = (q) => Math.max(0.02, (q[2] ?? 1) - 0.15) ** 2;
+    // The 3D pose comes out at the model's own idea of your size, so scale it by its legs.
+    const leg = (n) => ['L', 'T'].map((k) => { const [h, m, f] = ['Hip', 'Kn', 'An'].map((j) => world(n, k + j)); return h ? Math.hypot(h[0] - m[0], h[1] - m[1], h[2] - m[2]) + Math.hypot(m[0] - f[0], m[1] - f[1], m[2] - f[2]) : NaN; }).reduce((x, y) => x + y) / 2;
+    const deep = view === 'face' ? 0 : (0.491 * heightIn) / leg(a);
+    let up = 0, back = 0, total = 0;
+    for (const j of ['LWr', 'TWr']) {
+      const k = clear(pt(a, j)) * clear(pt(b, j));
+      up += k * (view === 'face' ? (pt(a, j)[1] - pt(b, j)[1]) * inch : (world(a, j)[1] - world(b, j)[1]) * deep);
+      back += k * (view === 'face' ? -along(pt(a, j), pt(b, j)) : (world(a, j)[2] - world(b, j)[2]) * deep);
+      total += k;
+    }
+    return { angle: deg(Math.atan2(up / total, back / total)), far: back / total };
+  };
+  /**
+   * The body at the exact moment the lead arm is level coming down, worked out between the two frames either side.
+   * At 60 frames a second the hands move about 4 in a frame here, too much to take the nearest one.
+   * A position set by hand is used as it is.
+   */
+  let level = null;
+  const levelDown = () => {
+    if (level) return level;
+    const D = pos.downswing, gap = (i) => track[i].p[R.LWr][1] - track[i].p[R.LSh][1]; // below zero: hands above the shoulder
+    let k = -1;
+    if (!corrected.downswing) for (let i = pos.top + 1; i <= Math.min(pos.impact, track.length - 1); i++) if (gap(i - 1) < 0 && gap(i) >= 0 && (k < 0 || Math.abs(i - D) < Math.abs(k - D))) k = i;
+    if (k < 0) return (level = track[D].p);
+    const f = gap(k - 1) / (gap(k - 1) - gap(k)), A = track[k - 1].p, B = track[k].p;
+    return (level = A.map((q, j) => [q[0] + (B[j][0] - q[0]) * f, q[1] + (B[j][1] - q[1]) * f, Math.min(q[2], B[j][2])]));
+  };
+  /** How far the hands are past a line up through the spine, toward the ball, at the hands' own height. Negative: behind it. */
+  const pastSpine = (p) => {
+    const h = mid(p[R.LHip], p[R.THip]), q = mid(p[R.LSh], p[R.TSh]), w = bestOf(p[R.LWr], p[R.TWr]);
+    return (w[0] - (h[0] + ((q[0] - h[0]) * (w[1] - h[1])) / (q[1] - h[1]))) * sign * inch;
+  };
+  /** How far the hands are in front of the middle of the trail upper arm. */
+  const pastBicep = (p) => (bestOf(p[R.LWr], p[R.TWr])[0] - (p[R.TSh][0] + p[R.TEl][0]) / 2) * sign * inch;
 
   /**
    * Signed distance of a point from the plane line, in inches, as seen down the line.
@@ -523,7 +572,7 @@ export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, w
     shoulders: () => settled(jw('LSh'), jw('TSh')) - ref,
     stick: ref,
   };
-  return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, along, handsAlong, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
+  return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, along, handsAlong, toes, handsLeave, levelDown, pastSpine, pastBicep, shaft, club, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
 }
 
 // How wrong the timing of a fast position can easily be: about one frame at 60 a second.
@@ -541,9 +590,9 @@ export function slipped(track, pos, way, { slow = 1, corrected = {} } = {}) {
   return out;
 }
 
-/** Score one value against its range. Returns good, work or issue, and how far outside in margins. */
-export function judge(value, [lo, hi], margin) {
-  const miss = value < lo ? value - lo : value > hi ? value - hi : 0;
+/** Score one value against its range. Returns good, work or issue, and how far outside in margins. highOnly: too little is never a fault. */
+export function judge(value, [lo, hi], margin, highOnly = false) {
+  const miss = value < lo ? (highOnly ? 0 : value - lo) : value > hi ? value - hi : 0;
   const severity = Math.abs(miss) / margin;
   return { status: severity === 0 ? 'good' : severity <= 1 ? 'work' : 'issue', severity, side: miss < 0 ? 'low' : miss > 0 ? 'high' : null };
 }
@@ -570,15 +619,18 @@ export function measure(track, pos, opts) {
     if (FAST.has(d.position) && !corrected[d.position]) conf *= rate;
     if (d.needsRate && realFps < d.needsRate) conf = Math.min(conf, 0.4);
     if (d.doubt) conf *= d.doubt(c);
-    const verdict = judge(value, d.range, d.margin);
+    const verdict = judge(value, d.range, d.margin, d.highOnly);
     // Shaky: a miss that disappears a frame either way, or a good reading that turns into a clear miss.
     const shaky = FAST.has(d.position) && !corrected[d.position] && either.some((k) => {
       let v; try { v = d.value(k); } catch { v = NaN; }
       if (!Number.isFinite(v)) return false;
-      const q = judge(v, d.range, d.margin);
+      const q = judge(v, d.range, d.margin, d.highOnly);
       return verdict.status === 'good' ? q.severity >= 0.5 : q.side !== verdict.side;
     });
-    results.push({ id: d.id, position: d.position, value, conf, level: confidenceLevel(conf), ...verdict, ...(shaky ? { shaky } : {}) });
+    const level = confidenceLevel(conf);
+    // Some checks only speak up when something is wrong. Otherwise the reading is kept for Trends but marked quiet.
+    const quiet = d.when === 'miss' && !d.marked?.(c) && (verdict.status === 'good' || level === 'low' || shaky), unseen = d.unseen?.(c);
+    results.push({ id: d.id, position: d.position, value, conf, level, ...verdict, ...(shaky ? { shaky } : {}), ...(quiet ? { quiet } : {}), ...(unseen ? { unseen } : {}) });
   }
   return { results, tempo: tempo(track, pos, { ...timing, inch: c.inch, realFps }), statuses: statuses(results), priorities: rank(results), detect: { ...detectNotes(track, pos, c.R), size: +c.L.toFixed(3) } };
 }
@@ -587,20 +639,22 @@ export function measure(track, pos, opts) {
 export function statuses(results) {
   const order = { good: 1, work: 2, issue: 3 }, out = {};
   for (const p of POSITIONS) {
-    const sure = results.filter((r) => r.position === p && r.level !== 'low');
+    const sure = results.filter((r) => r.position === p && r.level !== 'low' && !r.quiet);
     out[p] = sure.length ? sure.reduce((a, r) => (order[r.status] > order[a] ? r.status : a), 'good') : 'unsure';
   }
   return out;
 }
 
+/** New checks count for less, so for the same fault the proven one is the one you see. */
+export const NEW = 0.8;
 /** Top three: how far off, how much it matters, how sure we are. Earlier causes edge out later symptoms. */
 export function rank(results) {
   const seen = new Set();
   return results
-    .filter((r) => r.status !== 'good' && r.level !== 'low')
+    .filter((r) => r.status !== 'good' && r.level !== 'low' && !r.quiet)
     .map((r) => {
       const d = CHECKS.find((k) => k.id === r.id);
-      return { id: r.id, family: d.family, score: Math.min(r.severity, 2.5) * d.weight * r.conf * (r.shaky ? 0.7 : 1) * (1.16 - 0.02 * POSITIONS.indexOf(r.position)) };
+      return { id: r.id, family: d.family, score: Math.min(r.severity, 2.5) * d.weight * r.conf * (r.shaky ? 0.7 : 1) * (d.trial ? NEW : 1) * (1.16 - 0.02 * POSITIONS.indexOf(r.position)) };
     })
     .sort((a, b) => b.score - a.score)
     .filter((r) => !seen.has(r.family) && seen.add(r.family))
