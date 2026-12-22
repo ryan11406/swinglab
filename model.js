@@ -53,7 +53,7 @@ export function modelFor(s, track) {
   const span = (a, b) => Array.from({ length: 25 }, (_, n) => at(a + ((b - a) * n) / 24));
   // A second way down, the golfer's own: from their top, wherever that is, to where the model's hands are at impact. It bends in
   // a little from a straight line, most of it early. Measured by eye on seven tour swings filmed down the line (McIlroy twice, Homa,
-  // Scott, Morikawa, Fleetwood, Hovland): the middle one bent in about 1 in, and all but Hovland's, which goes out, stay inside this band.
+  // Scott, Morikawa, Fleetwood, Hovland): the middle one bent in about 1 in. Five stay inside this band, one of McIlroy's just leaves it low down, and Hovland's goes out.
   const own = () => {
     if (!track[s.pos.top] || s.view === 'face') return null;
     const a = E.handPath(track, s.pos, s.hand)[s.pos.top], b = at(TRUE_TIMES.impact), dx = b[0] - a[0], dy = b[1] - a[1], n = Math.hypot(dx, dy) || 1, bow = (0.0436 * L * (s.hand === 'left' ? -1 : 1)) / n;
