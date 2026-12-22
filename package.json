@@ -2,5 +2,5 @@
   "name": "swinglab",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test tests/run.mjs tests/fps.mjs tests/stickfind.mjs tests/coach.mjs tests/steady.mjs tests/club.mjs" }
+  "scripts": { "test": "node --test tests/run.mjs tests/fps.mjs tests/stickfind.mjs tests/coach.mjs tests/steady.mjs tests/club.mjs tests/tour.mjs" }
 }

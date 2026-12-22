@@ -18,14 +18,12 @@ export const KNOTS = {
   side:   [6,    6,    5,    4,    7,   13,   22,   20,   -2],
   arm:    [19,  45,   90,  150,  138,   90,   10,  -50, -150], // top: hands about head height, as in a typical tour iron
   ext:    [1,    1,    1,    1,    1,    1,    1,    1,  0.72],
-  plane:  [14,  18,   28,   36,   36,   32,   22,   22,   40],
-  // How far the arms work across the chest, away from the ball. Without it the hands come down well past the spine line,
-  // which is over the top. Set so that with the lead arm level coming down, the hands are a few inches behind that line,
-  // and the way down is close to a straight line with a slight bend inward, both as seen in
-  // tour players filmed down the line; with it level going back, they're on that line and over the balls
-  // of the feet, where coaches look for them; the takeaway goes nearly straight back; and at impact they're level
-  // with or slightly outside where they started, never inside it.
-  across: [0, 0.1, 0.38, 0.16, 0.23, 0.38, 0,       0,    0],
+  plane:  [10,  15,   28,   36,   36,   32,   22,   22,   40],
+  // How far the arms work across the chest, away from the ball. Set from tour irons filmed down the line (Homa, Scott, Morikawa,
+  // Fleetwood, Hovland, measured by eye, see tests/tour.mjs), against the toes: about 7 in back at the top and a few inches
+  // back with the lead arm level coming down, close to where they were going back. The way down is nearly straight, bending in a
+  // little. The model keeps to the deeper side of what they do with the lead arm level. The takeaway goes nearly straight back.
+  across: [0, 0.1, 0.31, 0.02, 0.08, 0.27, 0,      0, 0],
   club:   [2,   80,  165,  262,  254,  190,    0,  -85, -235],
   heel:   [0,    0,    0,    0,    0,  0.01, 0.04, 0.09, 0.2],
 };

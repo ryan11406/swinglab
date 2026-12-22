@@ -42,18 +42,22 @@ export function modelFor(s, track) {
   // than it was going back, and as far from the feet as a tour player's, however far away the hands were set at address.
   const toes = (a, b) => (s.view !== 'face' ? ((s.hand === 'left' ? Math.min : Math.max)(a, b)) : 0), w1 = down && put(golferAt(TRUE_TIMES.downswing).wrL);
   const reach = s.view !== 'face' ? (mine[0] - toes(A[R.LTo][0], A[R.TTo][0])) - k * (m0[0] - toes(on(g0.toL)[0], on(g0.toT)[0])) : 0;
-  const fix = down ? [-E.clamp(reach, -0.12 * L, 0.12 * L), E.clamp(down.y - w1[1], -0.3 * L, 0.3 * L)] : [0, 0];
+  const fix = [-E.clamp(reach, -0.12 * L, 0.12 * L), down ? E.clamp(down.y - w1[1], -0.3 * L, 0.3 * L) : 0];
   const share = (t) => { const a = TRUE_TIMES.top, b = TRUE_TIMES.downswing, c = TRUE_TIMES.impact, u = t <= b ? (t - a) / (b - a) : (c - t) / (c - b), v = E.clamp(u, 0, 1); return v * v * (3 - 2 * v); };
-  const wrist = (t) => { const q = put(golferAt(t).wrL), f = share(t); return [q[0] + f * fix[0], q[1] + f * fix[1]]; };
+  // Sideways, tour players' hands are where they are against their feet, not against how far away the golfer happened to set up. So
+  // the correction builds up from the takeaway to the lead arm level, holds over the top, and is gone again by impact.
+  const side = (t) => { const v = E.clamp(t <= TRUE_TIMES.downswing ? (t - TRUE_TIMES.takeaway) / (TRUE_TIMES.backswing - TRUE_TIMES.takeaway) : (TRUE_TIMES.impact - t) / (TRUE_TIMES.impact - TRUE_TIMES.downswing), 0, 1); return v * v * (3 - 2 * v); };
+  const wrist = (t) => { const q = put(golferAt(t).wrL); return [q[0] + side(t) * fix[0], q[1] + share(t) * fix[1]]; };
   // The grip's few inches past the wrist don't stretch with the swing's height.
   const at = (t) => { const w = on(golferAt(t).wrL), g = on(gripAt(t)), q = wrist(t); return [q[0] + k * (g[0] - w[0]), q[1] + k * (g[1] - w[1])]; };
   const span = (a, b) => Array.from({ length: 25 }, (_, n) => at(a + ((b - a) * n) / 24));
   // A second way down, the golfer's own: from their top, wherever that is, to where the model's hands are at impact. It bends in
-  // a little from a straight line. Two swings of the same tour player bent in by about 1 to 2 in and about 4 in, so it sits between.
+  // a little from a straight line, most of it early. Measured by eye on seven tour swings filmed down the line (McIlroy twice, Homa,
+  // Scott, Morikawa, Fleetwood, Hovland): the middle one bent in about 1 in, and all but Hovland's, which goes out, stay inside this band.
   const own = () => {
     if (!track[s.pos.top] || s.view === 'face') return null;
-    const a = E.handPath(track, s.pos, s.hand)[s.pos.top], b = at(TRUE_TIMES.impact), dx = b[0] - a[0], dy = b[1] - a[1], n = Math.hypot(dx, dy) || 1, bow = (0.076 * L * (s.hand === 'left' ? -1 : 1)) / n;
-    return Array.from({ length: 25 }, (_, q) => { const u = q / 24, v = bow * Math.sin(Math.PI * u ** 1.35); return [a[0] + u * dx - v * dy, a[1] + u * dy + v * dx]; });
+    const a = E.handPath(track, s.pos, s.hand)[s.pos.top], b = at(TRUE_TIMES.impact), dx = b[0] - a[0], dy = b[1] - a[1], n = Math.hypot(dx, dy) || 1, bow = (0.0436 * L * (s.hand === 'left' ? -1 : 1)) / n;
+    return Array.from({ length: 25 }, (_, q) => { const u = q / 24, v = bow * Math.sin(Math.PI * u ** 0.9); return [a[0] + u * dx - v * dy, a[1] + u * dy + v * dx]; });
   };
   // The frame for each level position can be a little before or after level. Show the model with its lead arm as far past
   // level as yours is there, so its hands aren't left hanging at level while yours have moved on.

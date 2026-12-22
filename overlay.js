@@ -84,7 +84,7 @@ export function drawOverlay(ctx, o) {
     const own = o.model.t > 0.86 && view !== 'face' ? o.model.own : null;
     band(o.model.t > 0.86 ? o.model.down : o.model.back);
     if (own) {
-      const w = 2.2 * o.perIn, side = (k) => own.map((q, i) => { const a = own[Math.max(0, i - 1)], b = own[Math.min(own.length - 1, i + 1)], n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [q[0] - (k * w * (b[1] - a[1])) / n, q[1] + (k * w * (b[0] - a[0])) / n]; });
+      const w = 2.4 * o.perIn, side = (k) => own.map((q, i) => { const a = own[Math.max(0, i - 1)], b = own[Math.min(own.length - 1, i + 1)], n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [q[0] - (k * w * (b[1] - a[1])) / n, q[1] + (k * w * (b[0] - a[0])) / n]; });
       ctx.save(); ctx.globalAlpha = 0.14; ctx.fillStyle = COLOR.path; ctx.beginPath(); [...side(1), ...side(-1).reverse()].forEach((q, i) => (i ? ctx.lineTo(...q) : ctx.moveTo(...q))); ctx.closePath(); ctx.fill(); ctx.restore();
       for (const k of [1, -1]) line(side(k), COLOR.path, 1.3, [], 0.85);
     }
