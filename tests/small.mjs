@@ -44,14 +44,14 @@ test('alignment isn’t judged without a stick', () => {
 });
 
 // A close-up of a mat: a stick lying on it, or only the mat's edge with darker ground past it.
-const ground = ({ stick, edge }) => {
+const ground = ({ stick, edge, paint = [205, 190, 150] }) => {
   const W = 560, H = 640, data = new Uint8ClampedArray(W * H * 4), hz = 300, vx = 320; let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
   const on = (x, y, at, half) => Math.abs(x - (vx + ((at - vx) * (y - hz)) / (560 - hz))) < half;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     let c = y < hz ? [150, 190, 230] : y < 440 ? [96, 124, 52] : [52, 74, 58];
     if (y >= 440 && edge && x > vx + ((470 - vx) * (y - hz)) / (560 - hz)) c = [120, 120, 124];
     if (edge && y >= 440 && y < 560 && on(x, y, 470, 2.2)) c = [205, 205, 205];
-    if (stick && y > 455 && y < 550 && on(x, y, 420, 2.2)) c = [205, 190, 150];
+    if (stick && y > 455 && y < 550 && on(x, y, 420, 2.2)) c = paint;
     const k = (y * W + x) * 4, n = (rnd() - 0.5) * 8; data[k] = c[0] + n; data[k + 1] = c[1] + n; data[k + 2] = c[2] + n; data[k + 3] = 255;
   }
   return { data, width: W, height: H };
@@ -66,4 +66,8 @@ test('close up, a stick on the mat is found and the mat’s edge isn’t taken f
 test('looks that disagree don’t add up to a stick', () => {
   const l = findStick(ground({ stick: true }), { zone }), none = { candidates: [], horizon: l.horizon };
   assert.equal(agreeStick([l, none, none], aim), null); assert.equal(agreeStick([l, l, none].map((q, i) => ({ ...q, horizon: 0.3 + i * 0.1 })), aim), null);
+});
+test('an orange stick exactly as bright as the mat is found by its color', () => {
+  const l = findStick(ground({ stick: true, paint: [130, 46, 20] }), { zone }), s = agreeStick([l, l, l], aim, { by: { toe: 0.42, leg: 0.38, sign: 1 } });
+  assert.ok(s); assert.ok(Math.abs(aim(s) - aim({ a: [420 / 640, 560 / 640], b: [360 / 640, (300 + 104) / 640], h: 300 / 640 })) < 1.5);
 });

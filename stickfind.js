@@ -14,6 +14,12 @@ function grayOf({ data, width: W, height: H }) {
   for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = 0.3 * data[j] + 0.59 * data[j + 1] + 0.11 * data[j + 2];
   return g;
 }
+/** How colored each pixel is, along two scales: red against green, and blue against the other two. */
+function tintsOf({ data, width: W, height: H }) {
+  const rg = new Float32Array(W * H), b = new Float32Array(W * H);
+  for (let i = 0, j = 0; i < rg.length; i++, j += 4) { rg[i] = data[j] - data[j + 1]; b[i] = data[j + 2] - (data[j] + data[j + 1]) / 2; }
+  return [rg, b];
+}
 function boxBlur(g, W, H, r) {
   const I = new Float64Array((W + 1) * (H + 1));
   for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += g[y * W + x]; I[(y + 1) * (W + 1) + x + 1] = I[y * (W + 1) + x + 1] + row; } }
@@ -142,8 +148,10 @@ export function findStick(img, { pose = null, zone = null } = {}) {
   const W = img.width, H = img.height, g = grayOf(img);
   const near = boxBlur(g, W, H, 2), wide = boxBlur(g, W, H, 6), grad = gradient(near, W, H);
   // A stripe is brighter (or darker) than the ground around it, without being an edge between two shades.
-  const ridge = new Float32Array(W * H);
-  for (let i = 0; i < ridge.length; i++) ridge[i] = Math.max(0, Math.abs(near[i] - wide[i]) - 0.55 * grad[i]);
+  const stripes = (n, w, m) => { const out = new Float32Array(W * H); for (let i = 0; i < out.length; i++) out[i] = Math.max(0, Math.abs(n[i] - w[i]) - 0.55 * m[i]); return out; };
+  const ridge = stripes(near, wide, grad);
+  // Under lights an orange stick can be exactly as bright as the mat it's on. Close up, look for its color too.
+  const tinted = zone ? tintsOf(img).map((c) => { const n = boxBlur(c, W, H, 2); return stripes(n, boxBlur(c, W, H, 6), gradient(n, W, H)); }).reduce((p, q) => p.map((v, i) => Math.max(v, q[i]))) : null;
 
   // Where to look: the ground, below the golfer's knees, but not on the golfer.
   const px = (q) => [q[0] * H, q[1] * H];
@@ -204,7 +212,7 @@ export function findStick(img, { pose = null, zone = null } = {}) {
       const v = -(x - l.a[0]) * uy + (y - l.a[1]) * ux, u = (x - l.a[0]) * ux + (y - l.a[1]) * uy;
       if (Math.abs(v) > band || u < -band || u > L + band) continue;
       if (clubs.some((c) => segDist(x, y, [c.a, c.b]) < 4)) continue;
-      const r = ridge[y * W + x]; if (r <= 0) continue;
+      const r = (l.tint ? tinted : ridge)[y * W + x]; if (r <= 0) continue;
       pts.push([x, y, r]); w += r; mx += r * x; my += r * y;
     }
     if (pts.length < 10) return l;
@@ -215,7 +223,8 @@ export function findStick(img, { pose = null, zone = null } = {}) {
     const proj = (p) => (p[0] - mx) * vx + (p[1] - my) * vy, A = proj(l.a), B = proj(l.b);
     return { ...l, a: [mx + A * vx, my + A * vy], b: [mx + B * vx, my + B * vy] };
   };
-  const stripeLines = allStripes.filter((l) => !throughHands(l) && !alongClub(l)).map((l) => refit(refit(refit(l, 5), 3), 2));
+  const byTint = tinted ? distinct(lines(tinted, mask, W, H, { share: 0.03, minLen: H * 0.05, maxGap: H * 0.02, keep: 40, steep: [10, 170] }), H).map((l) => ({ ...l, tint: true })) : [];
+  const stripeLines = distinct([...allStripes, ...byTint].filter((l) => !throughHands(l) && !alongClub(l)).map((l) => refit(refit(refit(l, 5), 3), 2)), H);
   const pool = distinct([...edgeLines, ...stripeLines], H);
   let vp = null, votes = 0;
   for (let i = 0; i < pool.length; i++) for (let j = i + 1; j < pool.length; j++) {
@@ -265,6 +274,11 @@ export function findStick(img, { pose = null, zone = null } = {}) {
   return { found, candidates, horizon, horizonFrom: crossed ? 'lines' : horizon !== null ? 'far edge' : null };
 }
 
+/** The horizon most looks agree on, or null. */
+export function agreeHorizon(looks) {
+  const hs = looks.map((l) => l.horizon).filter(Number.isFinite), near = (q) => hs.filter((z) => Math.abs(z - q) < 0.012), same = hs.map(near).sort((p, q) => q.length - p.length)[0];
+  return same && same.length > looks.length / 2 ? [...same].sort((p, q) => p - q)[same.length >> 1] : null;
+}
 /**
  * The stick, from a few close-ups of the same swing. It stays put while the golfer and club move, so the line has to turn up in
  * most of them. looks: [findStick result, with its points and horizon already turned back into whole-picture heights].
@@ -273,9 +287,7 @@ export function findStick(img, { pose = null, zone = null } = {}) {
  * less, and so do lines pointing well off. Returns { a, b, h } or null.
  */
 export function agreeStick(looks, aim, { most = 14, by = null } = {}) {
-  const hs = looks.map((l) => l.horizon).filter(Number.isFinite), near = (q) => hs.filter((z) => Math.abs(z - q) < 0.012), same = hs.map(near).sort((p, q) => q.length - p.length)[0];
-  if (!same || same.length <= looks.length / 2) return null; // the looks have to agree where the horizon is
-  const h = [...same].sort((p, q) => p - q)[same.length >> 1];
+  const h = agreeHorizon(looks); if (h === null) return null; // the looks have to agree where the horizon is
   const groups = [], order = (c) => (c.a[1] > c.b[1] ? [c.a, c.b] : [c.b, c.a]);
   looks.forEach((l, k) => l.candidates.slice(0, 4).forEach((c) => {
     const [a, b] = order(c), deg = aim({ a, b, h }); if (!Number.isFinite(deg) || Math.abs(deg) > most) return; // laid down to aim with, so it runs roughly down the line

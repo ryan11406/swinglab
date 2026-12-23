@@ -12,7 +12,7 @@ import { findStick } from './stickfind.js';
 import { swingStory, swingNarrative } from './story.js';
 import { spokenCall, SetupWatcher, TOPICS, drillResult, drillStep, framing, phoneTilt, FramingHelp } from './coach.js';
 
-const VERSION = '1.43';
+const VERSION = '1.44';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1325,15 +1325,15 @@ const SCREENS = {
     const mates = s.batch ? (await S.listSwings()).filter((q) => q.batch === s.batch && q.view === 'dtl') : [s];
     let everyone = all ?? (mates.length > 1 && s.source === 'live');
     const pts = s.stick ? [s.stick.a, s.stick.b] : [];
-    let horizon = Number.isFinite(s.stick?.h) ? s.stick.h : 0.5, auto = null, pick = 0;
+    let horizon = Number.isFinite(s.stick?.h) ? s.stick.h : 0.5, auto = null, pick = 0, shown = pts.length ? 'saved' : ''; // where the line on screen came from: saved, found, another, or you
     app.innerHTML = `${bar('Alignment stick')}
-      <p class="lede" style="margin-top:4px">SwingLab looks for your stick and the horizon. Check the dashed line sits on the stick; if not, drag its ends or tap the stick’s near end, then its far end. A magnifier shows what’s under your finger.</p>
+      <p class="lede" style="margin-top:4px">Check the dashed line sits on your stick. If not, drag its ends. A magnifier shows what’s under your finger.</p>
       <div class="stage" style="--aspect:${s.width}"><div class="box"><canvas id="pic"></canvas></div></div>
       <p class="small" id="read" role="status" style="margin-top:10px;text-align:center"></p>
       <p class="mute small" id="auto" style="text-align:center"></p>
-      <div class="stack" style="margin-top:4px"><button class="text" id="other" hidden>Not it? Try another line</button></div>
+      <div class="stack" style="margin-top:4px"><button class="second" id="find">Find it automatically</button><button class="text" id="other" hidden>Not it? Try another line</button><button class="text" id="redo">Mark it by hand</button></div>
       ${mates.length > 1 ? `<div class="choice" id="who"><button data-v="one" aria-pressed="${!everyone}">This swing</button><button data-v="all" aria-pressed="${everyone}">All ${mates.length} in this session</button></div><p class="mute small">Use all if the camera and stick didn’t move during the session.</p>` : ''}
-      <div class="stack"><button class="main" id="ok" disabled>Save</button>${s.stick ? '<button class="second" id="off">Remove the stick</button>' : ''}<button class="text" id="redo">Start the taps again</button></div>
+      <div class="stack"><button class="main" id="ok" disabled>Save</button>${s.stick ? '<button class="second" id="off">Remove the stick</button>' : ''}</div>
       <p class="mute small" style="margin-top:12px">The dashed level line is the horizon, where the ground would meet the sky far away. If the phone was tilted, it won’t be across the middle: drag it to the far edge of the range.</p>`;
     const cv = $('#pic'), cx = cv.getContext('2d'), H = 1000;
     cv.height = H; cv.width = Math.round(H * s.width);
@@ -1344,28 +1344,36 @@ const SCREENS = {
     if (!img && s.thumbs?.address) img = await new Promise((ok) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => ok(null); im.src = s.thumbs.address; });
     if (!live()) return;
     const stick = () => (pts.length === 2 ? { a: pts[0], b: pts[1], h: horizon } : null);
-    // Look for the stick and the horizon in the setup frame. Whatever it finds, you can correct.
-    if (img) {
-      try {
+    // Look for the stick and the horizon. With the video, close up at three moments, the same way as when a swing is analyzed. Otherwise in the setup picture.
+    const search = async () => {
+      let close = null, whole = null;
+      if (blob) try { const clip = await M.openClip(blob); try { close = await M.searchForStick(clip.video, track, s.pos, { hand: s.hand, width: s.width, stopped: () => !live() }); } finally { clip.close(); } } catch { close = null; }
+      if (img && !close?.stick) try {
         const k = 640 / (img.height || img.naturalHeight), small = document.createElement('canvas');
         small.height = 640; small.width = Math.round((img.width || img.naturalWidth) * k);
         const g = small.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, small.width, small.height);
-        const f = track[s.pos.address];
-        auto = findStick(g.getImageData(0, 0, small.width, small.height), { pose: { p: f.p, R: E.roles(s.hand) } });
-        if (!s.stick) {
-          if (auto.horizon !== null) horizon = auto.horizon;
-          if (auto.found) pts.push(auto.candidates[0].a, auto.candidates[0].b);
-        }
-      } catch { auto = null; }
-    }
-    const say = () => {
-      const msg = !auto ? '' : s.stick ? (s.stick.auto ? 'This is the stick SwingLab found. If the line sits on it, there’s nothing to do.' : 'Your saved stick is shown.') : auto.found ? 'Found your stick automatically. Check the dashed line sits on it, and drag an end if not.'
-        : 'Couldn’t pick out the stick for sure, so tap its two ends.';
-      const hz = !auto || s.stick ? '' : auto.horizon !== null ? ` Horizon found from ${auto.horizonFrom === 'lines' ? 'lines on the ground' : 'the far edge of the range'}.` : ' Couldn’t find the horizon: drag the level dashed line to the far edge of the range.';
-      $('#auto').textContent = msg + hz;
-      $('#other').hidden = !(auto && auto.candidates.length > 1);
+        whole = findStick(g.getImageData(0, 0, small.width, small.height), { pose: { p: track[s.pos.address].p, R: E.roles(s.hand) } });
+      } catch { whole = null; }
+      if (!close && !whole) return null;
+      const stick = close?.stick || (whole?.found ? whole.candidates[0] : null), h = close?.stick?.h ?? close?.horizon ?? whole?.horizon ?? null, runs = (c) => Number.isFinite(E.stickAim({ ...c, h: h ?? 0.5 }, { width: s.width, hand: s.hand })), same = (c, d) => Math.hypot(c.a[0] - d.a[0], c.a[1] - d.a[1]) + Math.hypot(c.b[0] - d.b[0], c.b[1] - d.b[1]) < 0.03;
+      const lines = []; for (const c of [stick, ...(close?.candidates || []), ...(whole?.candidates || [])]) if (c && runs(c) && !lines.some((d) => same(c, d) || same(c, { a: d.b, b: d.a }))) lines.push(c);
+      return { found: !!stick && lines[0] === stick, lines, horizon: h };
     };
-    say();
+    const put = (c, from) => { pts.length = 0; pts.push(c.a, c.b); shown = from; };
+    const say = () => {
+      $('#auto').textContent = shown === 'saved' ? (s.stick.auto ? 'This is the stick SwingLab found. If the line sits on it, there’s nothing to do.' : 'Your saved stick is shown.')
+        : shown === 'found' ? 'Found your stick. Check the line sits on it.' : shown === 'another' ? 'Here’s another line it saw.' : shown === 'none' && !pts.length ? 'Couldn’t pick out the stick for sure, so tap its two ends.' : '';
+      if (auto && auto.horizon === null && shown !== 'saved') $('#auto').textContent += ' Couldn’t find the horizon: drag the level dashed line to the far edge of the range.';
+      $('#other').hidden = !(auto && ['found', 'another', 'none'].includes(shown) && auto.lines.some((c) => c.a !== pts[0]));
+    };
+    const find = async () => {
+      const b = $('#find'); b.disabled = true; b.textContent = 'Looking for your stick';
+      auto ||= await search(); if (!live()) return;
+      b.disabled = false; b.textContent = 'Find it automatically'; pick = 0;
+      if (auto?.horizon != null) horizon = auto.horizon;
+      if (auto?.found) put(auto.lines[0], 'found'); else { pts.length = 0; pick = -1; shown = 'none'; }
+      draw();
+    };
     let dragging = -1, loupe = null; // loupe: the point being dragged, shown magnified
     const u = (px) => px / H; // canvas pixels to picture heights
     const scene = (g) => { // everything drawn over the picture: horizon, stick line, points
@@ -1406,13 +1414,13 @@ const SCREENS = {
         scene(cx); cx.restore();
         cx.strokeStyle = '#f1f4ea'; cx.lineWidth = u(2); cx.beginPath(); cx.arc(cxl, cyl, R, 0, 7); cx.stroke();
       }
-      const a = E.stickAim(stick(), { width: s.width, hand: s.hand }); say?.();
+      const a = E.stickAim(stick(), { width: s.width, hand: s.hand }); say();
       $('#read').textContent = pts.length < 2 ? (pts.length ? 'Now tap the far end.' : 'Tap the end of the stick nearest the camera.')
         : Number.isFinite(a) ? `Your stick points ${Math.abs(a) < 0.5 ? 'straight down the camera’s line' : `${Math.abs(a).toFixed(0)}° ${a > 0 ? 'left' : 'right'} of the camera’s line`}. Drag either end to fine-tune.`
         : 'Those points don’t run away from the camera. Put the near end low in the picture and the far end higher up.';
       $('#ok').disabled = !Number.isFinite(a);
     };
-    draw();
+    draw(); if (!img && !blob) $('#find').hidden = true; else if (!pts.length) find();
     cv.style.touchAction = 'none'; // dragging a point mustn't scroll the page
     const at = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.height, (e.clientY - r.top) / r.height]; };
     let movingHorizon = false;
@@ -1421,21 +1429,18 @@ const SCREENS = {
       // Near the dashed level line, and not near a stick end: move the horizon.
       if (Math.abs(q[1] - horizon) < 0.025 && !near.some((d) => d < 0.04)) { movingHorizon = true; cv.setPointerCapture(e.pointerId); return; }
       if (pts.length < 2 && !(pts.length && near[0] < 0.04)) { pts.push(q); dragging = pts.length - 1; }
-      else dragging = near.indexOf(Math.min(...near)); // grab the nearest end; a tap elsewhere pulls it there
-      pts[dragging] = q; loupe = q; cv.setPointerCapture(e.pointerId); draw();
+      else { dragging = near.indexOf(Math.min(...near)); if (near[dragging] > 0.07) { dragging = -1; return; } } // grab an end. A stray touch elsewhere, like trying to scroll, changes nothing
+      shown = 'you'; pts[dragging] = q; loupe = q; cv.setPointerCapture(e.pointerId); draw();
     });
     cv.addEventListener('pointermove', (e) => {
       if (movingHorizon) { horizon = Math.min(0.97, Math.max(0.05, at(e)[1])); draw(); return; }
       if (dragging < 0) return; pts[dragging] = loupe = at(e); draw();
     });
     const drop = () => { dragging = -1; loupe = null; movingHorizon = false; draw(); };
-    $('#other').addEventListener('click', () => {
-      if (!auto?.candidates.length) return;
-      pick = (pick + 1) % auto.candidates.length; const c = auto.candidates[pick];
-      pts.length = 0; pts.push(c.a, c.b); draw();
-    });
+    $('#find').addEventListener('click', find);
+    $('#other').addEventListener('click', () => { if (!auto?.lines.length) return; pick = (pick + 1) % auto.lines.length; put(auto.lines[pick], pick === 0 && auto.found ? 'found' : 'another'); draw(); });
     cv.addEventListener('pointerup', drop); cv.addEventListener('pointercancel', drop);
-    $('#redo').addEventListener('click', () => { pts.length = 0; draw(); });
+    $('#redo').addEventListener('click', () => { pts.length = 0; shown = 'you'; draw(); });
     $$('#who button').forEach((b) => b.addEventListener('click', () => { everyone = b.dataset.v === 'all'; $$('#who button').forEach((k) => k.setAttribute('aria-pressed', k === b)); }));
     const apply = async (value) => {
       for (const q of everyone ? mates : [s]) {

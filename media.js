@@ -2,7 +2,7 @@
 import { startPose, restartPose, detect } from './pose.js';
 import { analyze, atShaft, measure, makeContext, findSwings, clamp, median, POSITIONS, atHit, legLength, readTimes, stickAim, roles } from './engine.js';
 import { FrameReader, ClipWriter } from './mp4.js';
-import { findStick, agreeStick } from './stickfind.js';
+import { findStick, agreeStick, agreeHorizon } from './stickfind.js';
 import { findShafts, shaftAtP2, levelTime, spotBall, VIEWPORT } from './clubfind.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -338,9 +338,10 @@ export async function shrink(blob, track, { stopped = () => false } = {}) {
 
 /**
  * Looks for an alignment stick on the ground, down the line: close up around the feet, at three moments when the club is
- * somewhere different each time. Resolves to { a, b, h } in picture heights, or null when it isn't clear.
+ * somewhere different each time. Resolves to { stick: { a, b, h } in picture heights, or null when it isn't clear, horizon, and
+ * candidates: every line it considered at setup, best first }. Null when you're too small in the picture.
  */
-export async function lookForStick(v, track, pos, { hand = 'right', width = 9 / 16, stopped = () => false } = {}) {
+export async function searchForStick(v, track, pos, { hand = 'right', width = 9 / 16, stopped = () => false } = {}) {
   const R = roles(hand), sign = hand === 'left' ? -1 : 1, L = legLength(track), W = 560, H = 640, looks = []; if (!L) return null;
   const vh = v.videoHeight, leg = 246 / H, k = 246 / (L * vh); if (k > 3.4) return null; // too small in the picture to see a stick
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high';
@@ -354,8 +355,9 @@ export async function lookForStick(v, track, pos, { hand = 'right', width = 9 / 
     const found = findStick(g.getImageData(0, 0, W, H), { pose: { p: track[i].p.map(to), R }, zone });
     looks.push({ candidates: found.candidates.map((c) => ({ ...c, a: back(c.a), b: back(c.b) })), horizon: found.horizon === null ? null : back([0, found.horizon])[1] });
   }
-  return agreeStick(looks, (s) => stickAim(s, { width, hand }), { by: { toe: back([toe, y])[0], leg: L, sign } });
+  return { stick: agreeStick(looks, (s) => stickAim(s, { width, hand }), { by: { toe: back([toe, y])[0], leg: L, sign } }), horizon: agreeHorizon(looks), candidates: looks[0].candidates };
 }
+export const lookForStick = async (...args) => (await searchForStick(...args))?.stick || null;
 
 /**
  * Looks for the club around P2, the moment the shaft is level going back. Face-on it points straight away from the target
