@@ -170,6 +170,7 @@ export function readSetup(frames, { view, hand = 'right', heightIn = 70, width =
     // Read every frame on its own: the answer has to hold steady, not just average out to a miss.
     const values = track.map((f) => { try { return c.value(makeContext([f], { address: 0 }, { view, hand, heightIn, width, stick })); } catch { return NaN; } }).filter(Number.isFinite);
     if (values.length < track.length * 0.8 || middle(values) > c.margin * 0.8) continue;
+    if (c.aim && c.doubt && c.doubt(makeContext(track, { address: track.length - 1 }, { view, hand, heightIn, width, stick })) < 1) continue;
     const v = median(values), r = { ...judge(v, c.range, c.margin), level };
     if (!clearMiss(c, r)) continue;
     if (id === 'd-bend' && v < 12) return no; // upright and waiting, not set up

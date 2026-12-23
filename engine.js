@@ -245,6 +245,25 @@ export function findSwings(frames) {
   return out;
 }
 
+/**
+ * Which moments of a swing to read closely. Every frame through the downswing. About 60 real frames a second from the takeaway to the
+ * finish. Half that while you're standing over the ball and once you're holding the finish, where nothing moves.
+ * win: one of findSwings' windows. coarse: the frames it came from. high: high accuracy, which allows more frames.
+ */
+export function readTimes(coarse, win, { from = 0, to = Infinity, fps = 60, high = true } = {}) {
+  const s = Math.max(from, win.start), e = Math.min(to, win.end), down = Math.max(0.05, win.impact - win.top), core = win.coreEnd - win.coreStart, times = [];
+  const coreGap = Math.max(1, Math.ceil((core * fps) / (high ? 480 : 190))), restGap = Math.max(1, Math.floor((fps * down) / 15), Math.ceil(((e - s - core) * fps) / (high ? 600 : 150)));
+  // Standing still ends where the hands last moved less than a hair between two looks in a row.
+  const seen = coarse.filter((f) => f.p && f.t >= s && f.t <= win.top), L = seen.length ? legLength(seen) || 1 : 1, H = seen.map(handsOf); let still = -Infinity;
+  for (let i = seen.length - 1; i > 1; i--) if (dist(H[i], H[i - 1]) < 0.02 * L && dist(H[i - 1], H[i - 2]) < 0.02 * L && win.top - seen[i].t > down * 1.5) { still = seen[i].t - down * 0.5; break; }
+  const done = win.impact + down * 3.5;
+  for (let k = Math.ceil(s * fps); (k + 0.5) / fps < e;) {
+    const t = (k + 0.5) / fps; times.push(t);
+    k += t > win.coreStart && t < win.coreEnd ? coreGap : restGap * ((t < still || t > done) && (fps * down) / restGap >= 12 ? 2 : 1);
+  }
+  return times;
+}
+
 /** Time window to look at closely, with room to spare at both ends. */
 export function swingWindow(frames) {
   const s = locateSwing(frames);
@@ -634,7 +653,7 @@ export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, w
     feet: () => settled(footMid('L'), footMid('T')) - ref,
     hips: () => settled(jw('LHip'), jw('THip')) - ref,
     shoulders: () => settled(jw('LSh'), jw('TSh')) - ref,
-    stick: ref,
+    stick: ref, marked: Number.isFinite(stickAim(stick, { width, hand })),
   };
   return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, along, handsAlong, handsOut, handsLeave, levelDown, pastSpine, pastBicep, aboveSlot, shaft, club, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
 }
@@ -682,6 +701,7 @@ export function measure(track, pos, opts) {
     let conf = d.cap * clamp((seen - 0.2) / 0.5, 0.2, 1) * soft;
     if (FAST.has(d.position) && !corrected[d.position]) conf *= rate;
     if (d.needsRate && realFps < d.needsRate) conf = Math.min(conf, 0.4);
+    if (d.aim && !c.aim.marked) conf = Math.min(conf, 0.4); // without a stick this measures where the phone pointed as much as you
     if (d.doubt) conf *= d.doubt(c);
     const verdict = judge(value, d.range, d.margin, d.highOnly);
     // Shaky: a miss that disappears a frame either way, or a good reading that turns into a clear miss.

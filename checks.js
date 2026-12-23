@@ -35,7 +35,7 @@ const DRILLS = {
   openImpact: ['Impact rehearsal', 'From your setup, move slowly into impact: hips turned toward the target, chest over the ball, hands ahead. Hold for three seconds, then hit a soft shot into that shape.'],
   bothArms: ['Nine to three', 'Swing from lead arm level to trail arm level at half speed. Finish with both arms long and the club pointing at the target.'],
   holdFinish: ['Hold the finish', 'Swing and hold your finish until the ball lands. Your belt buckle faces the target and your trail toe taps the ground freely.'],
-  chair: ['Chair behind you', 'Set up with your backside just touching a chair or wall. Keep contact through the backswing, then roll onto the lead side as you swing down.'],
+  chair: ['Chair behind you', 'This one is hard, so build it up. Set up with your backside just touching a chair or wall. 1) No club, arms crossed: turn back onto your trail cheek, then through onto your lead cheek, slowly, ten times. Your whole backside doesn’t stay on, it rolls from one side to the other. 2) With a club, stop when your lead arm is level coming down and check you’re still touching. 3) Waist-high swings with a wedge at half speed. 4) Then full swings. Move on only when a step feels easy, and stop if anything hurts.'],
   hinge: ['Hip hinge', 'Stand tall with a club along your spine. Push your hips straight back until you see the ball, keeping the club on your head and tailbone. Then soften your knees.'],
   ballWall: ['Takeaway gate', 'Put a headcover just outside and just inside your hand path, a foot behind the ball. Take the club away through the gap.'],
   headcover: ['Headcover outside the ball', 'Place a headcover just outside and behind the ball. Swing down without touching it, so your hands drop before they move out.'],
@@ -303,6 +303,9 @@ export const CHECKS = [
   {
     id: 'd-hips', view: 'dtl', position: 'address', label: 'Hip aim', unit: '°', aim: true, range: [-4, 4], margin: 5, cap: 0.58, weight: 0.65, family: 'alignment', source: 'guide', estimate: true, joints: HIP,
     value: (c) => c.aim.hips(),
+    // Your lead hip is hidden behind you from here, and an inch of error in where it's guessed is about six degrees. So hips on
+    // their own aren't enough: your feet or shoulders have to point the same way before it's called.
+    doubt: (c) => { const v = c.aim.hips(), same = [c.aim.feet(), c.aim.shoulders()].some((q) => Math.sign(q) === Math.sign(v) && Math.abs(q) > 4); return Math.abs(v) > 4 && !same ? 0.5 : 1; },
     about: 'Which way your hips point compared with your aim line. They should run parallel to it, like your feet.',
     good: 'Your hips are parallel to your aim line.',
     low: 'Your hips are closed to your aim line, turned away from the target before you start.',

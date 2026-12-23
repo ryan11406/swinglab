@@ -88,6 +88,34 @@ export async function listVideos() {
   for (const key of keys) { const b = await getVideo(key); if (b?.size) out.push({ key, size: b.size }); }
   return out;
 }
+/**
+ * Which videos to let go when only the newest `keep` swings hold on to theirs. Your best swing, tour players' swings and any
+ * swing missing its key frames always keep theirs. keys: the videos on the phone. Results are never part of it.
+ */
+export function pickExtraVideos(swings, keys, keep) {
+  if (!Number.isFinite(keep)) return [];
+  const has = new Set(keys), held = new Set(), spare = (s) => !s.best && !s.tour && s.thumbs && Object.values(s.thumbs).filter(Boolean).length >= 9;
+  let n = 0;
+  for (const s of [...swings].sort((a, b) => b.date - a.date)) { const k = videoKey(s); if (!has.has(k)) continue; if (!spare(s)) held.add(k); else if (n++ < keep) held.add(k); }
+  const owned = new Set(swings.map(videoKey)); return keys.filter((k) => owned.has(k) && !held.has(k));
+}
+export const videoKeys = async () => (await run(['videos'], 'readonly', (v) => v.getAllKeys())) || [];
+/** Lets go of older videos, if you've chosen to keep only the newest. Returns how many went. */
+export async function tidyVideos() {
+  const keep = settings.read().keepVideos; if (!Number.isFinite(keep)) return 0;
+  const gone = pickExtraVideos(await listSwings(), await videoKeys(), keep); if (gone.length) await deleteVideos(gone); return gone.length;
+}
+/** The swings whose saved video is still a whole recording, not a small copy of just the swing. */
+export async function bigVideos(swings) {
+  const keys = new Set((await run(['videos'], 'readonly', (v) => v.getAllKeys())) || []);
+  return swings.filter((s) => !s.small && keys.has(videoKey(s)));
+}
+/** Saves a swing with a small video of its own, and drops the recording it came from once no other swing needs it. */
+export async function keepSmall(swing, track, video) {
+  const was = videoKey(swing), next = { ...swing, videoId: null, clip: null, small: true };
+  await saveSwing(next, track, video);
+  if (was !== next.id && !(await listSwings()).some((s) => videoKey(s) === was)) await deleteVideos([was]);
+}
 export const deleteVideos = (keys) => run(['videos'], 'readwrite', (v) => { for (const k of keys) v.delete(k); });
 
 /**

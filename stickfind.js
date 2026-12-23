@@ -134,9 +134,11 @@ function aimsAt(l, p) {
 /**
  * Look for the stick. img: { data, width, height } (RGBA, any size; about 640 pixels tall works well).
  * pose: the setup frame's joints in picture heights ({ p: [[x, y, vis]…], R: role → slot }), to stay off the golfer and the club.
+ * zone: { x0, x1, y0, y1 } in picture heights, when the picture is a close-up of the ground by the golfer's feet: only lines lying
+ * inside it count, and the horizon is looked for down to y0, because a phone standing low has it below the golfer's knees.
  * Returns { candidates: [{ a, b, score }] best first, horizon: y or null }.
  */
-export function findStick(img, { pose = null } = {}) {
+export function findStick(img, { pose = null, zone = null } = {}) {
   const W = img.width, H = img.height, g = grayOf(img);
   const near = boxBlur(g, W, H, 2), wide = boxBlur(g, W, H, 6), grad = gradient(near, W, H);
   // A stripe is brighter (or darker) than the ground around it, without being an edge between two shades.
@@ -225,30 +227,69 @@ export function findStick(img, { pose = null } = {}) {
   }
   // Otherwise the far edge of the field: a long level edge right across the picture, above the golfer's knees.
   // A range is a couple of hundred metres long, so its far edge sits within a fraction of a degree of the horizon.
-  let horizon = votes >= 3 ? vp[1] / H : null;
+  // In a close-up only a few short lines are in view, too few to trust where they cross, so the far edge comes first there.
+  const enough = zone ? 5 : 3; let horizon = votes >= enough ? vp[1] / H : null; const crossed = horizon !== null;
   if (horizon === null) {
     let best = 0, row = -1;
-    const from = Math.round(H * 0.2), to = Math.max(from + 1, top - Math.round(H * 0.01));
+    const from = Math.round(H * 0.2), to = Math.max(from + 1, zone ? Math.round(zone.y0 * H) : top - Math.round(H * 0.01)), rows = [];
     for (let y = from; y < to; y++) {
-      let hits = 0, sum = 0;
+      let hits = 0, sum = 0; const half = [0, 0]; // it runs right across, so it shows on both sides
       for (let x = 2; x < W - 2; x++) {
         const dy = Math.abs(near[(y + 2) * W + x] - near[(y - 2) * W + x]), i = y * W + x;
         const level = dy > 6 && dy > 1.6 * Math.abs(near[i + 2] - near[i - 2]); // brightness changes up-down, not side to side
-        if (level) { hits++; sum += dy; }
+        if (level) { hits++; sum += dy; half[x < W / 2 ? 0 : 1]++; }
       }
-      const score = hits / (W - 4) >= 0.5 ? sum : 0;
-      if (score > best) { best = score; row = y; }
+      const score = hits / (W - 4) >= (zone ? 0.4 : 0.5) && (!zone || Math.min(...half) > W * 0.12) ? sum : 0;
+      rows.push([y, score]); if (score > best) { best = score; row = y; }
     }
+    // In a close-up there are several level edges: the far end of the grass, then the near end, then the mat. The highest is the farthest.
+    if (zone && row > 0) { const k = rows.findIndex((q) => q[1] > best * 0.5); let m = k; while (rows[m + 1]?.[1] > rows[m][1]) m++; row = rows[m][0]; }
     if (row > 0) horizon = row / H;
   }
 
+  // A stick lies on one surface, so the ground is the same on both sides of it. The edge of a mat or a tray isn't.
+  const sides = (l) => {
+    const dx = l.b[0] - l.a[0], dy = l.b[1] - l.a[1], L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L, mid = (q) => { q.sort((a, b) => a - b); return q[q.length >> 1]; };
+    const band = (from, to) => [0, 1, 2].map((c) => { const v = []; for (let k = 0.1; k <= 0.9; k += 0.04) for (let o = from; o <= to; o++) { const x = Math.round(l.a[0] + dx * k + nx * o), y = Math.round(l.a[1] + dy * k + ny * o); if (x >= 0 && y >= 0 && x < W && y < H) v.push(img.data[(y * W + x) * 4 + c]); } return v.length ? mid(v) : 0; });
+    const p = band(7, 14), q = band(-14, -7), m = band(-1, 1), gap = (u, v) => Math.hypot(...u.map((z, c) => z - v[c]));
+    return { step: gap(p, q), stripe: Math.min(gap(m, p), gap(m, q)) };
+  };
   // The stick: the best stripe, not the club. The shaft at setup runs through the hands; a stick doesn't.
   const candidates = stripeLines.map((l) => {
-    const toward = vp && votes >= 3 ? (aimsAt(l, vp) < 2.5 ? 1.8 : 0.6) : 1; // a stick runs toward the target, like the other ground lines
-    return { a: [l.a[0] / H, l.a[1] / H], b: [l.b[0] / H, l.b[1] / H], score: l.len * l.strength * l.fill * toward };
-  }).sort((p, q) => q.score - p.score);
+    const toward = crossed ? (aimsAt(l, vp) < 2.5 ? 1.8 : 0.6) : 1; // a stick runs toward the target, like the other ground lines
+    return { a: [l.a[0] / H, l.a[1] / H], b: [l.b[0] / H, l.b[1] / H], score: l.len * l.strength * l.fill * toward, ...(zone ? sides(l) : {}) };
+  }).filter((c) => !zone || (c.step < c.stripe * 0.4 && c.stripe > 15 && [c.a, c.b].every((q) => q[0] > zone.x0 && q[0] < zone.x1 && q[1] > zone.y0 && q[1] < zone.y1))).sort((p, q) => q.score - p.score);
   // Sure enough to fill in for you: a strong line that clearly beats the next best. Otherwise you mark it by hand.
   const [first, second] = candidates, scale = (H / 640) ** 2;
   const found = !!first && first.score >= 1500 * scale && (!second || first.score >= 1.8 * second.score);
-  return { found, candidates, horizon, horizonFrom: votes >= 3 ? 'lines' : horizon !== null ? 'far edge' : null };
+  return { found, candidates, horizon, horizonFrom: crossed ? 'lines' : horizon !== null ? 'far edge' : null };
+}
+
+/**
+ * The stick, from a few close-ups of the same swing. It stays put while the golfer and club move, so the line has to turn up in
+ * most of them. looks: [findStick result, with its points and horizon already turned back into whole-picture heights].
+ * aim: a line's angle against the camera's line, given { a, b, h }, or NaN. by: { toe, leg, sign }, where your toes are and how long
+ * your legs look: a stick lies between your feet and the ball, so lines well past the ball (a ball tray, the next mat) count for
+ * less, and so do lines pointing well off. Returns { a, b, h } or null.
+ */
+export function agreeStick(looks, aim, { most = 14, by = null } = {}) {
+  const hs = looks.map((l) => l.horizon).filter(Number.isFinite), near = (q) => hs.filter((z) => Math.abs(z - q) < 0.012), same = hs.map(near).sort((p, q) => q.length - p.length)[0];
+  if (!same || same.length <= looks.length / 2) return null; // the looks have to agree where the horizon is
+  const h = [...same].sort((p, q) => p - q)[same.length >> 1];
+  const groups = [], order = (c) => (c.a[1] > c.b[1] ? [c.a, c.b] : [c.b, c.a]);
+  looks.forEach((l, k) => l.candidates.slice(0, 4).forEach((c) => {
+    const [a, b] = order(c), deg = aim({ a, b, h }); if (!Number.isFinite(deg) || Math.abs(deg) > most) return; // laid down to aim with, so it runs roughly down the line
+    const len = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    // The same line: close to the first one along its length, and pointing the same way.
+    const g = groups.find((q) => { const [p, o] = [q.all[0].a, q.all[0].b], L = Math.hypot(p[0] - o[0], p[1] - o[1]), off = (z) => Math.abs((z[0] - o[0]) * (p[1] - o[1]) - (z[1] - o[1]) * (p[0] - o[0])) / L; return Math.abs(q.all[0].deg - deg) < 2.5 && off(a) < L * 0.12 && off(b) < L * 0.12; });
+    const reach = by ? (((a[0] + b[0]) / 2 - by.toe) * by.sign) / by.leg : 0, likely = Math.max(0.35, 1 - Math.max(0, reach - 0.9) * 1.2) * (1 - Math.max(0, Math.abs(deg) - 5) * 0.05);
+    const one = { a, b, deg, len, score: c.score * likely, k }; if (g) { if (!g.all.some((q) => q.k === k)) g.all.push(one); } else groups.push({ all: [one] });
+  }));
+  const ranked = groups.filter((g) => g.all.length > looks.length / 2).map((g) => ({ ...g, score: g.all.reduce((n, q) => n + q.score, 0) / looks.length })).sort((p, q) => q.score - p.score);
+  const [first] = ranked;
+  // A mat's edge or a second stick is fine as a runner-up when it points the same way. One pointing elsewhere has to be clearly weaker.
+  const rival = ranked.find((g) => g !== first && Math.abs(g.all[0].deg - first.all[0].deg) > 3);
+  if (!first || first.score < 1100 || (rival && first.score < rival.score * 1.4)) return null;
+  const degs = first.all.map((q) => q.deg).sort((p, q) => p - q), mid = first.all.find((q) => q.deg === degs[degs.length >> 1]);
+  return { a: mid.a, b: mid.b, h };
 }
