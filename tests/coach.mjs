@@ -110,10 +110,12 @@ test('a slightly narrow stance isn’t', () => {
   const a = still({}, feet((c.range[0] - 0.08) / v));
   assert.equal(readSetup(a.frames, a.opts).call, null);
 });
-test('open shoulders are called with a stick marked, and only then', () => {
-  const { frames, opts } = still({ view: 'dtl' }, turn(20));
+test('open shoulders are called with a stick marked and the feet pointing the same way, and only then', () => {
+  // The feet, turned in the picture: the lead one moved across.
+  const step = (inches) => (f) => { const p = f.p.map((q) => [...q]), k = (inches * E.legLength([f])) / (0.491 * 70); for (const j of ['LAn', 'LHe', 'LTo']) p[R[j]][0] -= k; return { ...f, p }; };
+  const alone = still({ view: 'dtl' }, turn(20)); assert.equal(readSetup(alone.frames, { ...alone.opts, stick: STICK }).call, null, 'the hidden shoulder isn’t enough by itself');
+  const both = (deg) => still({ view: 'dtl' }, (f) => step(Math.sign(deg) * 2.5)(turn(deg)(f))), { frames, opts } = both(20), flip = both(-20);
   assert.equal(readSetup(frames, opts).call, null);
-  const flip = still({ view: 'dtl' }, turn(-20));
   const said = [readSetup(frames, { ...opts, stick: STICK }), readSetup(flip.frames, { ...opts, stick: STICK })].map((r) => r.call?.text).sort();
   assert.deepEqual(said, ['Shoulders closed', 'Shoulders open']);
 });

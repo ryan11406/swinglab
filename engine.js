@@ -690,7 +690,7 @@ export function measure(track, pos, opts) {
   const either = [-1, 1].map((way) => makeContext(track, slipped(track, pos, way, { slow: timing?.slow, corrected }), opts));
   for (const d0 of CHECKS) {
     const d = checkFor(d0.id, opts.club); // driver targets where they differ
-    if (d.view !== view) continue;
+    if (d.view !== view || d.retired) continue;
     let value;
     try { value = d.value(c); } catch { value = NaN; }
     if (!Number.isFinite(value)) continue;

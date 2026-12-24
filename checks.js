@@ -11,6 +11,7 @@
 // highOnly  too little is never a fault, only too much
 // frame   which frame the number comes from, when it isn't the position itself
 // unseen  looked for and not found: counts as not a miss, but there's no number to show
+// retired no longer measured, kept so older saved swings can be read
 // trial   new, and not yet checked against real swings: shown, but never spoken
 //
 // Distances are inches. Face-on: positive is toward the target. Down the line: positive is toward the ball.
@@ -294,7 +295,7 @@ export const CHECKS = [
   {
     id: 'd-feet', view: 'dtl', position: 'address', label: 'Feet aim', unit: '°', aim: true, range: [-4, 4], margin: 5, cap: 0.64, weight: 0.65, family: 'alignment', source: 'guide', estimate: true, joints: ['LHe', 'LTo', 'THe', 'TTo'],
     value: (c) => c.aim.feet(),
-    about: 'Which way your feet point compared with your aim line, the line straight out from the camera. Your feet, hips and shoulders should all run parallel to it, like the inner rail of a train track. For this to mean anything, the phone has to sit behind you looking straight down the line your clubface aims at.',
+    about: 'Which way your feet point compared with your aim line, the line straight out from the camera. Your feet and shoulders should run parallel to it, like the inner rail of a train track. For this to mean anything, the phone has to sit behind you looking straight down the line your clubface aims at.',
     good: 'Your feet are parallel to your aim line.',
     low: 'Your feet are closed: aimed right of your line for a right-handed golfer. That encourages an in-to-out swing, pushes and hooks.',
     high: 'Your feet are open: aimed left of your line for a right-handed golfer. That encourages an out-to-in swing, pulls and slices.',
@@ -303,9 +304,9 @@ export const CHECKS = [
   {
     id: 'd-hips', view: 'dtl', position: 'address', label: 'Hip aim', unit: '°', aim: true, range: [-4, 4], margin: 5, cap: 0.58, weight: 0.65, family: 'alignment', source: 'guide', estimate: true, joints: HIP,
     value: (c) => c.aim.hips(),
-    // Your lead hip is hidden behind you from here, and an inch of error in where it's guessed is about six degrees. So hips on
-    // their own aren't enough: your feet or shoulders have to point the same way before it's called.
-    doubt: (c) => { const v = c.aim.hips(), same = [c.aim.feet(), c.aim.shoulders()].some((q) => Math.sign(q) === Math.sign(v) && Math.abs(q) > 4); return Math.abs(v) > 4 && !same ? 0.5 : 1; },
+    // Not measured any more. From behind, your lead hip is hidden, so the tracker guesses where it is, and two inches out reads as
+    // about 15 degrees. It called square hips open on every swing. Kept here only so swings saved before 2.0.1 can still be opened.
+    retired: true,
     about: 'Which way your hips point compared with your aim line. They should run parallel to it, like your feet.',
     good: 'Your hips are parallel to your aim line.',
     low: 'Your hips are closed to your aim line, turned away from the target before you start.',
@@ -315,7 +316,10 @@ export const CHECKS = [
   {
     id: 'd-shoulders', view: 'dtl', position: 'address', label: 'Shoulder aim', unit: '°', aim: true, range: [-4, 4], margin: 5, cap: 0.56, weight: 0.85, family: 'alignment', source: 'guide', estimate: true, joints: SH,
     value: (c) => c.aim.shoulders(),
-    about: 'Which way your shoulders point compared with your aim line. Coaches rate this the most important body line, because your arms tend to swing along it.',
+    // Your lead shoulder is hidden from here too, so it's only called when your feet, which can be seen, point the same way. Never lean
+    // on the hips for this: both hidden sides tend to be guessed wrong in the same direction.
+    doubt: (c) => { const v = c.aim.shoulders(), f = c.aim.feet(); return Math.abs(v) > 4 && !(Math.sign(f) === Math.sign(v) && Math.abs(f) > 4) ? 0.5 : 1; },
+    about: 'Which way your shoulders point compared with your aim line. Coaches rate this the most important body line, because your arms tend to swing along it. Your lead shoulder is hidden from behind, so this is only called when your feet point the same way.',
     good: 'Your shoulders are parallel to your aim line.',
     low: 'Your shoulders are closed: aimed right of your line for a right-handed golfer. Your arms will tend to swing out to the right.',
     high: 'Your shoulders are open: aimed left of your line for a right-handed golfer. Open shoulders are a common cause of an over-the-top swing and a pull or slice.',

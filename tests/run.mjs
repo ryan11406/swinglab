@@ -94,15 +94,26 @@ test('over the top: hands coming down above the backswing path are flagged', () 
   assert.notEqual(result(ott, 'd-ott').status, 'good');
 });
 
-test('alignment: open shoulders and closed hips read the right way', () => {
-  const sq = run({ view: 'dtl' }).r, c = (r) => [value(r, 'd-feet'), value(r, 'd-hips'), value(r, 'd-shoulders')];
-  const [f0, h0, s0] = c(sq);
-  assert.ok(Math.abs(f0) < 2.5 && Math.abs(h0) < 2.5, `feet and hips square: ${f0} ${h0}`);
+test('alignment: open shoulders read the right way, and turning the hips leaves them alone', () => {
+  const sq = run({ view: 'dtl' }).r, c = (r) => [value(r, 'd-feet'), value(r, 'd-shoulders')];
+  const [f0, s0] = c(sq);
+  assert.ok(Math.abs(f0) < 2.5, `feet square: ${f0}`);
   const open = c(run({ view: 'dtl', change: { shTurn: () => 10 } }).r);
-  assert.ok(Math.abs(open[2] - s0 - 10) < 3, `shoulders +10 read ${open[2] - s0}`);
-  const closed = c(run({ view: 'dtl', change: { hipTurn: () => -8 } }).r);
-  assert.ok(Math.abs(closed[1] - h0 + 8) < 3, `hips -8 read ${closed[1] - h0}`);
-  assert.ok(Math.abs(closed[2] - s0) < 1.5, 'shoulders unaffected');
+  assert.ok(Math.abs(open[1] - s0 - 10) < 3, `shoulders +10 read ${open[1] - s0}`);
+  assert.ok(Math.abs(c(run({ view: 'dtl', change: { hipTurn: () => -8 } }).r)[1] - s0) < 1.5, 'shoulders unaffected');
+});
+
+test('a hidden hip and shoulder guessed in the wrong place never flag a golfer who is square', () => {
+  // From behind, the lead hip and shoulder can't be seen. On real swings the tracker put both inches out the same way, and
+  // hips were called about 20 degrees open every time, even with a stick down.
+  const slip = (inches, feet = 0) => (frames) => { const R = E.roles('right'), k = (inches * E.legLength(frames)) / (0.491 * 70), m = (feet * E.legLength(frames)) / (0.491 * 70); return frames.map((f) => ({ ...f, p: f.p.map((q, j) => ([R.LHip, R.LSh].includes(j) ? [q[0] - k, q[1], q[2]] : [R.LAn, R.LHe, R.LTo].includes(j) ? [q[0] - m, q[1], q[2]] : q)) })); };
+  const read = (inches, feet) => { const { frames, width } = simulate({ view: 'dtl', fps: 60 }); return E.analyze(slip(inches, feet)(frames), { view: 'dtl', hand: 'right', heightIn: 70, width, srcFps: 60, luma: 120, stick: { a: [width / 2, 0.95], b: [width / 2, 0.8], h: 0.5 } }); };
+  for (const inches of [-4, -3, -2, 2, 3, 4]) {
+    const r = read(inches), off = r.results.filter((q) => checkById[q.id].aim && q.status !== 'good' && q.level !== 'low');
+    assert.deepEqual(off.map((q) => q.id), [], `${inches} in`); assert.ok(!r.results.some((q) => q.id === 'd-hips'), 'hip aim isn’t measured');
+  }
+  const open = read(4, 3).results.find((q) => q.id === 'd-shoulders'); // feet open as well, and those can be seen
+  assert.ok(open.status !== 'good' && open.level !== 'low', JSON.stringify(open));
 });
 
 test('alignment works for left-handed golfers too', () => {
@@ -290,7 +301,7 @@ test('alignment is measured against the stick when one is marked', () => {
   const plain = E.analyze(frames, { view: 'dtl', hand: 'right', heightIn: 70, width, srcFps: 240, luma: 120 });
   const stick = stickAt(-6); // the stick points 6° right of the camera line, i.e. reads 6° "open" from the camera
   const withStick = E.analyze(frames, { view: 'dtl', hand: 'right', heightIn: 70, width, srcFps: 240, luma: 120, stick });
-  for (const id of ['d-feet', 'd-hips', 'd-shoulders']) {
+  for (const id of ['d-feet', 'd-shoulders']) {
     const diff = value(withStick, id) - value(plain, id);
     assert.ok(Math.abs(diff + E.stickAim(stick)) < 0.01, `${id} shifted by ${diff}`);
   }

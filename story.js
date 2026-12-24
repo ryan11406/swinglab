@@ -98,10 +98,10 @@ export function swingNarrative(swing) {
 
   if (swing.view === 'dtl') {
     // Setup
-    const aim = [['shoulders', 'd-shoulders'], ['hips', 'd-hips'], ['feet', 'd-feet']].filter(([, id]) => off(id)).map(([n, id]) => `${n} ${get(id).side === 'high' ? 'open' : 'closed'}`);
+    const aim = [['shoulders', 'd-shoulders'], ['feet', 'd-feet']].filter(([, id]) => off(id)).map(([n, id]) => `${n} ${get(id).side === 'high' ? 'open' : 'closed'}`);
     const posture = has('d-bend', 'd-knee') ? (ok('d-bend', 'd-knee') ? 'a good athletic posture' : 'a posture that needs a look (see Setup below)') : null;
-    if (posture || has('d-shoulders', 'd-hips', 'd-feet')) {
-      out.push(`You set up in ${posture || 'your usual posture'}${aim.length ? `, with your ${join(aim)} to your target line` : has('d-shoulders', 'd-hips', 'd-feet') ? ', lined up square' : ''}.${aim.some((a) => a.startsWith('shoulders open')) ? ' Open shoulders make an out-to-in, over-the-top swing more likely.' : ''}`);
+    if (posture || has('d-shoulders', 'd-feet')) {
+      out.push(`You set up in ${posture || 'your usual posture'}${aim.length ? `, with your ${join(aim)} to your target line` : has('d-shoulders', 'd-feet') ? ', lined up square' : ''}.${aim.some((a) => a.startsWith('shoulders open')) ? ' Open shoulders make an out-to-in, over-the-top swing more likely.' : ''}`);
     }
     // Going back
     // Hands, not the club: hands that push out usually leave the clubhead behind them, inside. So never "an outside takeaway".

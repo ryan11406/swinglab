@@ -14,9 +14,9 @@ import { spark, swingDots, dayPlot, statusOf } from './charts.js';
 import { ghostAt, stripPlace, stripFrame } from './ghost.js';
 import { spokenCall, SetupWatcher, TOPICS, drillResult, drillStep, framing, phoneTilt, FramingHelp } from './coach.js';
 
-const VERSION = '2.0';
+const VERSION = '2.0.1';
 // The version that last changed what's measured or its targets. Saved swings are only measured again when this moves on.
-const MEASURES = '1.44';
+const MEASURES = '2.0.1';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -109,7 +109,7 @@ async function upgradeSwings() {
   const swings = await S.listSwings();
   if (swings.length > 10) app.innerHTML = '<p class="mute" style="margin-top:40vh;text-align:center">Updating your saved swings</p>';
   for (const q of swings) {
-    try { const tr = await S.getTrack(q.id); if (tr) { Object.assign(q, remeasure(q, tr)); q.box = E.swingBox(tr, q.pos, q.width); await S.saveSwing(q, null, null); } } catch {}
+    try { const tr = await S.getTrack(q.id); if (!tr) { const results = q.results.filter((r) => !checkById[r.id]?.retired); await S.patchSwings([q.id], { results, statuses: E.statuses(results), priorities: q.priorities.filter((p) => !checkById[p]?.retired) }); } else { Object.assign(q, remeasure(q, tr)); q.box = E.swingBox(tr, q.pos, q.width); await S.saveSwing(q, null, null); } } catch {}
   }
   S.settings.write({ measuredWith: MEASURES });
 }
@@ -1444,7 +1444,7 @@ const SCREENS = {
     let shown = -1;
     const table = () => {
       const p = Math.round(g); if (p === shown) return; shown = p; keys();
-      const name = E.POSITIONS[p], rows = CHECKS.filter((c) => c.view === A.s.view && c.position === name).map((c) => [c, ...[A, B].map((q) => q.s.results.find((r) => r.id === c.id))]).filter(([c, a, b]) => ![a, b].some((r) => r?.under) && (c.when !== 'miss' || (a && !a.quiet) || (b && !b.quiet)));
+      const name = E.POSITIONS[p], rows = CHECKS.filter((c) => c.view === A.s.view && c.position === name && !c.retired).map((c) => [c, ...[A, B].map((q) => q.s.results.find((r) => r.id === c.id))]).filter(([c, a, b]) => ![a, b].some((r) => r?.under) && (c.when !== 'miss' || (a && !a.quiet) || (b && !b.quiet)));
       const cell = (c, r) => (r ? `<td class="t-${r.level === 'low' ? 'unsure' : r.status}">${formatValue(c, r.value)}</td>` : '<td class="mute">No reading</td>');
       $('#table').innerHTML = `<table><thead><tr><th>${E.POSITION_NAMES[name]}</th><th>${names?.[0] || 'Earlier'}</th><th>${names?.[1] || 'Later'}</th></tr></thead><tbody>${rows.map(([c, a, b]) => `<tr><td>${c.label}<small>Target ${formatRange(c)}</small></td>${cell(c, a)}${cell(c, b)}</tr>`).join('')}</tbody></table>`;
       const b = $(`.strip [data-k="${p}"]`), st = $('.strip'); st.scrollTo({ left: b.offsetLeft - st.clientWidth / 2 + b.clientWidth / 2, behavior: 'smooth' });
@@ -2128,10 +2128,10 @@ async function shareFile(file, done) {
   return true;
 }
 
-/** Train tracks, seen from above: the aim line, and feet, hips and shoulders against it. */
+/** Train tracks, seen from above: the aim line, and feet and shoulders against it. */
 function rails(s) {
   const get = (id) => s.results.find((r) => r.id === id);
-  const lines = [['d-shoulders', 'Shoulders'], ['d-hips', 'Hips'], ['d-feet', 'Feet']].map(([id, name]) => ({ name, r: get(id), c: checkFor(id, s.club) })).filter((q) => q.r);
+  const lines = [['d-shoulders', 'Shoulders'], ['d-feet', 'Feet']].map(([id, name]) => ({ name, r: get(id), c: checkFor(id, s.club) })).filter((q) => q.r);
   if (!lines.length) return '';
   const flip = s.hand === 'left' ? -1 : 1, W = 300, rowH = 40, H = 30 + lines.length * rowH;
   // Drawn as columns, target at the top: the aim line on the right, body lines to its left.

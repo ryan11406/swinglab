@@ -39,7 +39,7 @@ test('every frame of the downswing is read, and fewer while you stand still', ()
 });
 
 test('alignment isn’t judged without a stick', () => {
-  const { frames, width } = simulate({ view: 'dtl', fps: 60 }), o = { view: 'dtl', hand: 'right', heightIn: 70, width, srcFps: 60, luma: 120 }, ids = ['d-feet', 'd-hips', 'd-shoulders'];
+  const { frames, width } = simulate({ view: 'dtl', fps: 60 }), o = { view: 'dtl', hand: 'right', heightIn: 70, width, srcFps: 60, luma: 120 }, ids = ['d-feet', 'd-shoulders'];
   const without = E.analyze(frames, o); assert.ok(ids.every((id) => without.results.find((r) => r.id === id)?.level === 'low')); assert.ok(!without.priorities.some((p) => ids.includes(p)));
 });
 
