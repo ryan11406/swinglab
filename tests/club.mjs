@@ -148,12 +148,12 @@ test('a club is only cut off when it really ends at the side of the picture', ()
     const r = swing({ hand, ...FILMED }), inch = E.makeContext(r.track, r.pos, { view: 'dtl', hand, width }).inch, i = r.pos.takeaway, s = hand === 'left' ? -1 : 1, P = r.track[i].p, w = P[E.roles(hand).LWr];
     // the clubhead so many inches outside the hands, drawn where that is in the picture
     const at = (out) => ({ i, from: [w[0], w[1]], to: [w[0] + (s * out) / inch, w[1]], inches: -out }), read = (shaft, wide) => E.measure(r.track, r.pos, { view: 'dtl', hand, heightIn: 70, width: wide, shaft }).results.find((q) => q.id === 'd-p2club');
-    for (const out of [12, 16, 19]) {
+    for (const out of [6, 10, 14]) {
       const c = at(out), room = Math.min(c.to[0], width - c.to[0]) * inch; if (room < 6) continue; // no space for it in this shape of picture
       const q = read(c, width); assert.equal(E.clubCut(c, width, inch), false); assert.ok(q && q.status === 'good' && !q.quiet, `${hand} ${width.toFixed(2)} ${out} in: read and shown`);
     }
     if (hand === 'right') { // the same swing in a picture that stops at the head
-      const good = at(16), bad = at(35); assert.equal(read(good, good.to[0] + 2 / inch), undefined, 'cut off: never good'); assert.equal(read(bad, bad.to[0] + 2 / inch).status, 'issue', 'already a miss');
+      const good = at(14), bad = at(35); assert.equal(read(good, good.to[0] + 2 / inch), undefined, 'cut off: never good'); assert.equal(read(bad, bad.to[0] + 2 / inch).status, 'issue', 'already a miss');
       assert.equal(read({ ...good, by: 'you' }, good.to[0] + 2 / inch).status, 'good', 'your own mark is taken as the head');
     }
   }
@@ -175,7 +175,7 @@ test('the club’s angle is right from real filming distances, both hands, thoug
 test('two swings that say the same clock time are never judged differently', () => {
   const c = checkById['d-p2club'], seen = new Map();
   for (let a = -89; a < 89; a += 0.5) { const t = clock(a), good = E.judge(a, c.range, c.margin).status === 'good'; if (!seen.has(t)) seen.set(t, good); assert.equal(seen.get(t), good, `${t} at ${a}`); }
-  assert.deepEqual([...seen].filter(([, good]) => good).map(([t]) => t), ['2:00', '2:30', '3:00', '3:30']);
+  assert.deepEqual([...seen].filter(([, good]) => good).map(([t]) => t), ['2:30', '3:00', '3:30']);
   const near = get(swing({}, { shaft: { i: 1, inches: -10 } }), 'd-p2club'); assert.deepEqual([near.status, near.quiet], ['good', true], 'an old find with no ends to draw stays off the list');
 });
 test('one stray line in a single frame isn’t a club', () => {
@@ -215,7 +215,7 @@ test('the club line starts at the grip, not the wrist, for a mark and for a shaf
 });
 test('the club check: clock times, only shown when it’s clearly off, and not seen isn’t a reading', () => {
   assert.deepEqual([0, 15, 30, 44, -30, -76, -90].map(clock), ['3:00', '3:30', '4:00', '4:30', '2:00', '12:30', '12:00']);
-  const c = checkById['d-p2club']; assert.equal(formatValue(c, 31), '4:00'); assert.equal(formatRange(c), '2:00 to 3:30');
+  const c = checkById['d-p2club']; assert.equal(formatValue(c, 31), '4:00'); assert.equal(formatRange(c), '2:30 to 3:30'); assert.equal(E.judge(-10, c.range, c.margin).status, 'good', 'just outside the hands is fine'); assert.equal(E.judge(-30, c.range, c.margin).status, 'work', '2:00 is a little too far');
   const out = get(swing(FILMED, { shaft: { i: 1, inches: -36 } }), 'd-p2club'); assert.deepEqual([out.status, out.side, out.quiet], ['issue', 'low', undefined]);
   assert.equal(get(swing(), 'd-p2club'), undefined, 'never looked');
   const bad = get(swing(FILMED, { shaft: { i: 1, inches: 31 } }), 'd-p2club'), none = get(swing({}, { shaft: { none: true, i: 1 } }), 'd-p2club');

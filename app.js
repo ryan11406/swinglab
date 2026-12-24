@@ -15,9 +15,9 @@ import { spark, swingDots, dayPlot, statusOf } from './charts.js';
 import { ghostAt, stripPlace, stripFrame } from './ghost.js';
 import { spokenCall, SetupWatcher, TOPICS, drillResult, drillStep, framing, phoneTilt, FramingHelp } from './coach.js';
 
-const VERSION = '2.0.5';
+const VERSION = '2.0.6';
 // The version that last changed what's measured or its targets. Saved swings are only measured again when this moves on.
-const MEASURES = '2.0.4';
+const MEASURES = '2.0.6';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
