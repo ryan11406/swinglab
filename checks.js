@@ -353,7 +353,7 @@ export const CHECKS = [
     value: (c) => {
       if (!c.shaft || (c.shaft.none && !Number.isFinite(c.shaft.i))) return NaN;
       if (c.shaft.none) return 0;
-      const v = insideAngle(c.clubInches(), c.club); return c.shaft.cut && v >= -37.5 && v <= 22.4 ? NaN : v;
+      const v = insideAngle(c.clubInches(), c.club); return c.clubCut && v >= -37.5 && v <= 22.4 ? NaN : v;
     },
     unseen: (c) => !!c.shaft?.none, marked: (c) => c.shaft?.by === 'you' || !!c.shaft?.to, // seen or marked: always shown, good or not
     about: 'Where the club points when the shaft is level going back, known as P2. Picture a clock lying on the ground around you: the ball is at 12, and 3 is straight back along your toes. At 3 the club points at the camera and barely shows. At 4 it’s well inside, behind you. At 1 it’s well outside, out over the ball. SwingLab looks for the shaft in the video, and it can only see it once it’s clearly one or the other. When it can’t pick the club out, or the club runs out of the picture, there’s no reading here. Check that the line sits on your club; if not, mark the clubhead yourself.',

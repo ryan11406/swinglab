@@ -142,9 +142,20 @@ test('a club smeared by a slow shutter is followed to its head, so further outsi
     [23, 31, 43].forEach((out, k) => assert.ok(Math.abs(read[k] - out) < 7, `${out}° read ${read[k].toFixed(0)}`)); assert.ok(read[0] < read[1] && read[1] < read[2], read.join());
   }
 });
-test('a club cut off by the side of the picture can be called a miss, but never good', () => {
-  assert.equal(get(swing({}, { shaft: { i: 1, inches: -10, cut: true } }), 'd-p2club'), undefined);
-  assert.equal(get(swing({}, { shaft: { i: 1, inches: -28, cut: true } }), 'd-p2club').status, 'issue');
+test('a club is only cut off when it really ends at the side of the picture', () => {
+  for (const hand of ['right', 'left']) for (const width of [9 / 16, 3 / 4, 16 / 9]) {
+    const r = swing({ hand }), inch = E.makeContext(r.track, r.pos, { view: 'dtl', hand, width }).inch, i = r.pos.takeaway, s = hand === 'left' ? -1 : 1, P = r.track[i].p, w = P[E.roles(hand).LWr];
+    // the clubhead so many inches outside the hands, drawn where that is in the picture
+    const at = (out) => ({ i, from: [w[0], w[1]], to: [w[0] + (s * out) / inch, w[1]], inches: -out }), read = (shaft, wide) => E.measure(r.track, r.pos, { view: 'dtl', hand, heightIn: 70, width: wide, shaft }).results.find((q) => q.id === 'd-p2club');
+    for (const out of [12, 16, 19]) {
+      const c = at(out), room = Math.min(c.to[0], width - c.to[0]) * inch; if (room < 6) continue; // no space for it in this shape of picture
+      const q = read(c, width); assert.equal(E.clubCut(c, width, inch), false); assert.ok(q && q.status === 'good' && !q.quiet, `${hand} ${width.toFixed(2)} ${out} in: read and shown`);
+    }
+    if (hand === 'right') { // the same swing in a picture that stops at the head
+      const good = at(16), bad = at(31); assert.equal(read(good, good.to[0] + 2 / inch), undefined, 'cut off: never good'); assert.equal(read(bad, bad.to[0] + 2 / inch).status, 'issue', 'already a miss');
+      assert.equal(read({ ...good, by: 'you' }, good.to[0] + 2 / inch).status, 'good', 'your own mark is taken as the head');
+    }
+  }
 });
 test('two swings that say the same clock time are never judged differently', () => {
   const c = checkById['d-p2club'], seen = new Map();

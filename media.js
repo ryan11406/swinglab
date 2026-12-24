@@ -412,9 +412,7 @@ export async function findClub(v, track, pos, { view = 'dtl', hand = 'right', he
     return { ...none, i };
   }
   const back = ([x, y]) => [(x / k + x0) / H, (y / k + y0) / H], i = ks[p.k];
-  // Ending at the side of the picture, the rest of the club is out of sight, so it's really further out than it measures.
-  const to = back(p.to), room = Math.min(to[0], c.width - to[0]) / c.inch;
-  return { i, both: true, timed: true, v: FINDER, ...(room < 3.5 && { cut: true }), from: back(p.from), to, inches: p.side * p.length * Math.cos((p.angle * Math.PI) / 180) };
+  return { i, both: true, timed: true, v: FINDER, from: back(p.from), to: back(p.to), inches: p.side * p.length * Math.cos((p.angle * Math.PI) / 180) };
 }
 
 /**

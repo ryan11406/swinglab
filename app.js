@@ -15,9 +15,9 @@ import { spark, swingDots, dayPlot, statusOf } from './charts.js';
 import { ghostAt, stripPlace, stripFrame } from './ghost.js';
 import { spokenCall, SetupWatcher, TOPICS, drillResult, drillStep, framing, phoneTilt, FramingHelp } from './coach.js';
 
-const VERSION = '2.0.2';
+const VERSION = '2.0.3';
 // The version that last changed what's measured or its targets. Saved swings are only measured again when this moves on.
-const MEASURES = '2.0.2';
+const MEASURES = '2.0.3';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1168,7 +1168,7 @@ const SCREENS = {
       here() {
         const rs = E.shown(s, focusId()).filter((r) => r.position === pos);
         return `${s.tour ? tourNote(s) : ''}${rs.length ? list(rs, false) : '<p class="lede">The joints needed here weren’t clear enough to measure.</p>'}${s.corrected[pos] ? '<p class="mute small" style="margin-top:12px">You set this position by hand.</p>' : ''}
-          ${pos === 'takeaway' && s.view === 'dtl' && !rs.some((r) => r.id === 'd-p2club') ? `<div class="card"><h3>Club at P2</h3><p class="mute small">${s.shaft?.none && Number.isFinite(s.shaft.i) ? 'It looks on line: the club points at the camera here, so there’s nothing to measure.' : s.shaft?.cut ? 'The club runs out of the side of the picture here, so it can’t be judged. Film from a little further back.' : 'The club couldn’t be picked out on this swing, so it isn’t judged.'}</p><div class="stack"><button class="second" data-mark>Mark the clubhead</button></div></div>` : ''}`;
+          ${pos === 'takeaway' && s.view === 'dtl' && !rs.some((r) => r.id === 'd-p2club') ? `<div class="card"><h3>Club at P2</h3><p class="mute small">${s.shaft?.none && Number.isFinite(s.shaft.i) ? 'It looks on line: the club points at the camera here, so there’s nothing to measure.' : E.clubCut(s.shaft, s.width || 9 / 16, 1 / perIn) ? 'The club runs out of the side of the picture here, so it can’t be judged. Film from a little further back.' : 'The club couldn’t be picked out on this swing, so it isn’t judged.'}</p><div class="stack"><button class="second" data-mark>Mark the clubhead</button></div></div>` : ''}`;
       },
       summary() {
         const t = s.tempo, notes = s.problems, slow = s.timing.slow > 1;
@@ -1247,7 +1247,7 @@ const SCREENS = {
       if (thumb) { s.thumbs = { ...s.thumbs, takeaway: thumb }; if (s.thumbAt) { s.thumbAt = { ...s.thumbAt }; delete s.thumbAt.takeaway; } }
       else if (next.takeaway !== s.pos.takeaway) s.thumbAt = { ...s.thumbAt, takeaway: s.thumbAt?.takeaway ?? s.pos.takeaway }; // the picture belongs to the old frame
       s.pos = next; s.shaft = found || { none: true, both: true, timed: true, v: FINDER }; Object.assign(s, remeasure(s, track)); s.box = E.swingBox(track, s.pos, s.width); await settle1(); if (!live()) return;
-      toast(!blob ? 'Your mark is gone' : found.to ? (res0('d-p2club') ? 'Found the club' : 'The club runs out of the picture, so it isn’t judged') : Number.isFinite(found.i) ? 'The club looks on line' : 'It couldn’t pick out the club, so it isn’t judged', undoClub(was));
+      toast(!blob ? 'Your mark is gone' : found.to ? (!res0('d-p2club') && E.clubCut(found, s.width || 9 / 16, 1 / perIn) ? 'The club runs out of the picture, so it isn’t judged' : 'Found the club') : Number.isFinite(found.i) ? 'The club looks on line' : 'It couldn’t pick out the club, so it isn’t judged', undoClub(was));
     }
     async function markClub(px, py) {
       const was = clubNow(); marking = false; $('#fix').innerHTML = ''; const h = E.bestOf(track[i].p[E.roles(s.hand).LWr], track[i].p[E.roles(s.hand).TWr]);
