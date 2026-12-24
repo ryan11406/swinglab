@@ -655,7 +655,8 @@ export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, w
     shoulders: () => settled(jw('LSh'), jw('TSh')) - ref,
     stick: ref, marked: Number.isFinite(stickAim(stick, { width, hand })),
   };
-  return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, along, handsAlong, handsOut, handsLeave, levelDown, pastSpine, pastBicep, aboveSlot, shaft, club, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
+  const clubInches = () => clubFrom(track[shaft?.i]?.p, shaft, 1 / inch, hand)?.inches ?? shaft?.inches;
+  return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, clubInches, along, handsAlong, handsOut, handsLeave, levelDown, pastSpine, pastBicep, aboveSlot, shaft, club, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
 }
 
 // How wrong the timing of a fast position can easily be: about one frame at 60 a second.
@@ -880,6 +881,24 @@ export function slotAngles(ball, handsAt, shoulder, sign) {
 }
 /** About where the hands hold the club: the clearer wrist, carried on a little along its forearm. */
 export const gripOf = (p, R) => bestOf(...['L', 'T'].map((k) => { const w = p[R[k + 'Wr']], e = p[R[k + 'El']]; return [w[0] + (w[0] - e[0]) * 0.3, w[1] + (w[1] - e[1]) * 0.3, Math.min(w[2], e[2] + 0.2)]; }));
+/** How far past the tracked wrist the middle of the grip is, in inches. The tracker marks the wrist joint, not the hands on the club. */
+export const TO_GRIP = 3.5;
+/**
+ * The club at P2, from the hands to the clubhead: { from, to, inches }, inches being how far across the picture the head is from the hands,
+ * positive away from the ball. shaft: what was found or marked. p: the joints on that frame. perIn: picture heights to the inch.
+ * It starts at the grip, a hand's length on from the clearer wrist along the forearm. A shaft that was seen is carried back along its own line
+ * to there, unless it was seen starting well away from the tracked hands: then they were off, and it's left as it was found. Null when there's no clubhead.
+ */
+export function clubFrom(p, shaft, perIn, hand = 'right') {
+  if (!shaft?.to || !shaft.from || !p || !perIn) return null;
+  const R = roles(hand), s = hand === 'left' ? -1 : 1, k = p[R.LWr][2] >= p[R.TWr][2] ? 'L' : 'T', w = p[R[k + 'Wr']], e = p[R[k + 'El']], n = Math.hypot(w[0] - e[0], w[1] - e[1]);
+  const on = (TO_GRIP * perIn * Math.min(1, n / (3 * perIn))) / (n || 1), grip = [w[0] + (w[0] - e[0]) * on, w[1] + (w[1] - e[1]) * on], across = (a) => ((a[0] - shaft.to[0]) * s) / perIn;
+  if (shaft.by === 'you') return { from: grip, to: shaft.to, inches: across(grip) };
+  const L = Math.hypot(shaft.to[0] - shaft.from[0], shaft.to[1] - shaft.from[1]) || 1e-6, d = [(shaft.to[0] - shaft.from[0]) / L, (shaft.to[1] - shaft.from[1]) / L], back = (grip[0] - shaft.from[0]) * d[0] + (grip[1] - shaft.from[1]) * d[1];
+  if (Math.abs(back) > 8 * perIn) return { from: shaft.from, to: shaft.to, inches: shaft.inches };
+  const from = [shaft.from[0] + d[0] * Math.min(0, back), shaft.from[1] + d[1] * Math.min(0, back)];
+  return { from, to: shaft.to, inches: across(from) };
+}
 const paths = new WeakMap();
 /**
  * The hands' path for drawing: one point for every frame, following the grip. Tracking gets shaky when the hands blur coming

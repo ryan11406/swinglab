@@ -3,7 +3,7 @@ import { startPose, restartPose, detect } from './pose.js';
 import { analyze, atShaft, measure, makeContext, findSwings, clamp, median, POSITIONS, atHit, legLength, readTimes, stickAim, roles } from './engine.js';
 import { FrameReader, ClipWriter } from './mp4.js';
 import { findStick, agreeStick, agreeHorizon } from './stickfind.js';
-import { findShafts, shaftAtP2, levelTime, spotBall, VIEWPORT } from './clubfind.js';
+import { findShafts, shaftAtP2, levelTime, spotBall, VIEWPORT, FINDER } from './clubfind.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const once = (el, ev, ms = 8000) => new Promise((ok, no) => {
@@ -406,13 +406,15 @@ export async function findClub(v, track, pos, { view = 'dtl', hand = 'right', he
   const p = shaftAtP2(findShafts(frames, { away, sides: view === 'face' ? [1] : [1, -1] }));
   if (!p) {
     // Nothing clearly inside or outside. An on-line club can still be timed, from the frames either side of level.
-    const t = view === 'face' ? null : levelTime(findShafts(frames, { away, wide: true }), ks.map((q) => track[q].t / slow), club), none = { none: true, both: true, timed: true };
+    const t = view === 'face' ? null : levelTime(findShafts(frames, { away, wide: true }), ks.map((q) => track[q].t / slow), club), none = { none: true, both: true, timed: true, v: FINDER };
     if (t === null) return none;
     let i = ks[0]; for (let q = a; q <= b; q++) if (Math.abs(track[q].t / slow - t) < Math.abs(track[i].t / slow - t)) i = q;
     return { ...none, i };
   }
   const back = ([x, y]) => [(x / k + x0) / H, (y / k + y0) / H], i = ks[p.k];
-  return { i, both: true, timed: true, from: back(p.from), to: back(p.to), inches: p.side * p.length * Math.cos((p.angle * Math.PI) / 180) };
+  // Ending at the side of the picture, the rest of the club is out of sight, so it's really further out than it measures.
+  const to = back(p.to), room = Math.min(to[0], c.width - to[0]) / c.inch;
+  return { i, both: true, timed: true, v: FINDER, ...(room < 3.5 && { cut: true }), from: back(p.from), to, inches: p.side * p.length * Math.cos((p.angle * Math.PI) / 180) };
 }
 
 /**

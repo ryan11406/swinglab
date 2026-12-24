@@ -1,10 +1,10 @@
 // Draws the skeleton, angles and reference lines over a video frame.
-import { roles, mid, jointAngle, bestOf, gripOf, handPath, curve } from './engine.js';
+import { roles, mid, jointAngle, bestOf, gripOf, handPath, curve, clubFrom } from './engine.js';
 
 // Green, amber, red and grey mean a check's result, and only ever mark the check you've selected.
 // Every reference line has a color of its own, none of them a result color.
 export const COLOR = { chalk: '#f1f4ea', sky: '#8cc8ff', good: '#7fd69a', work: '#f5bd55', issue: '#ff7f6b', unsure: '#9db5ab',
-  club: '#c49bff', hipline: '#ff8fc7', path: '#5fe3d2' };
+  club: '#c49bff', hipline: '#ff8fc7', path: '#5fe3d2', ghost: '#f6ff5c' };
 
 /**
  * ctx is already scaled so that 1 unit is one picture height.
@@ -48,13 +48,18 @@ export function drawOverlay(ctx, o) {
   const A = o.address || frame;
 
   if (o.ghost) {
-    // Another swing's body at the same moment, as one soft shape. Drawn in a single stroke, so where limbs cross it doesn't get denser.
-    const q = (k) => o.ghost[R[k]], w = Math.hypot(q('LSh')[0] - q('LHip')[0], q('LSh')[1] - q('LHip')[1]) * 0.2, on = (...ks) => ks.every((k) => q(k)?.[2] > 0.2);
-    const go = (...pts) => pts.forEach((v, i) => (i ? ctx.lineTo(v[0], v[1]) : ctx.moveTo(v[0], v[1])));
-    ctx.save(); ctx.globalAlpha = 0.42; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = w; ctx.beginPath();
-    for (const k of ['L', 'T']) { if (on(k + 'Sh', k + 'El', k + 'Wr')) go(q(k + 'Sh'), q(k + 'El'), q(k + 'Wr')); if (on(k + 'Hip', k + 'Kn', k + 'An')) go(q(k + 'Hip'), q(k + 'Kn'), q(k + 'An')); if (on(k + 'He', k + 'To')) go(q(k + 'He'), q(k + 'To')); }
-    const [a, b, c2, d2] = ['LSh', 'TSh', 'THip', 'LHip'].map(q), m1 = mid(a, b); const along = (p1, p2, f) => [p1[0] + (p2[0] - p1[0]) * f, p1[1] + (p2[1] - p1[1]) * f]; for (let n = 0; n <= 5; n++) go(along(a, b, n / 5), along(d2, c2, n / 5)); go(a, b); go(d2, c2);
-    const h = mid(q('LEar'), q('TEar')); go(m1, h); ctx.moveTo(h[0] + w * 0.35, h[1]); ctx.arc(h[0], h[1], w * 0.35, 0, 7); ctx.stroke(); ctx.restore();
+    // Another swing's body at the same moment, as bold lines with a dark edge, so it shows on a pale shirt and at night alike. Your own are
+    // drawn thinner beside it: joints against joints, because an outline of the ghost would always look slimmer than you.
+    const q = (k) => o.ghost[R[k]], BONES = [['LSh', 'LEl'], ['LEl', 'LWr'], ['TSh', 'TEl'], ['TEl', 'TWr'], ['LSh', 'TSh'], ['LHip', 'THip'], ['LHip', 'LKn'], ['LKn', 'LAn'], ['THip', 'TKn'], ['TKn', 'TAn'], ['LHe', 'LTo'], ['THe', 'TTo']];
+    const body = (at, color, w, alpha = 1) => {
+      const m1 = mid(at('LSh'), at('TSh')), m2 = mid(at('LHip'), at('THip')), h = mid(at('LEar'), at('TEar')), r = Math.hypot(m1[0] - h[0], m1[1] - h[1]) * 0.42;
+      for (const [width, c, k] of [[w + 3.4, '#06110f', 0.7 * alpha], [w, color, alpha]]) {
+        ctx.save(); ctx.globalAlpha = k; ctx.strokeStyle = c; ctx.lineWidth = width * u; ctx.beginPath();
+        for (const [a, b] of BONES) if (Math.min(at(a)[2], at(b)[2]) > 0.2) { ctx.moveTo(at(a)[0], at(a)[1]); ctx.lineTo(at(b)[0], at(b)[1]); }
+        ctx.moveTo(m1[0], m1[1]); ctx.lineTo(m2[0], m2[1]); ctx.moveTo(h[0] + r, h[1]); ctx.arc(h[0], h[1], r, 0, 7); ctx.stroke(); ctx.restore();
+      }
+    };
+    if (!o.skeleton) body(P, COLOR.sky, 2, 0.95); body(q, COLOR.ghost, 4.4);
   }
   if (o.guide) {
     // Club guide: where a textbook club would be, drawn from your hands. Behind everything else.
@@ -195,7 +200,9 @@ export function drawOverlay(ctx, o) {
     strong([[a[0], w[1]], w], c, 3); line([[a[0], w[1] - 0.02], [a[0], w[1] + 0.02]], c, 2.4); ring(w, c);
   }
   if (d === 'club-line' && o.shaft?.to) {
-    strong([o.shaft.from, o.shaft.to], c, 2.6); ring(o.shaft.to, c, 6); ring(hands(), c, 4);
+    // From the grip, not the wrist, to the clubhead.
+    const from = clubFrom((o.track?.[o.shaft.i] || frame).p, o.shaft, o.perIn, hand)?.from || o.shaft.from;
+    strong([from, o.shaft.to], c, 2.6); ring(o.shaft.to, c, 6); ring(from, c, 4);
     label(o.shaft.by === 'you' ? 'Your mark' : 'Club', o.shaft.to[0] - 8 * u, o.shaft.to[1] + 20 * u, c);
   }
   if (d === 'lift') {

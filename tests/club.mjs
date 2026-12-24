@@ -120,6 +120,38 @@ test('with no club to see, the takeaway isn’t timed', () => {
   for (let k = 0; k < 3; k++) { const { frames, times } = online({ club: false }); assert.equal(levelTime(findShafts(frames, { wide: true }), times), null); }
   assert.equal(levelTime([null, null, null, null, null], [0, 1, 2, 3, 4]), null);
 });
+// A slow shutter at night: the club smears into a fan, and only the part by the hands is still a thin line.
+const smeared = ({ out = 30, away = -1, speed = 6.6 } = {}) => {
+  const W = 574, H = 476, per = 7, hands = [266, 238], g = [hands[0], hands[1] + 24];
+  return [...Array(15).keys()].map((k) => {
+    const lit = new Float32Array(W * H), N = 9, L = 32 * per;
+    for (let q = 0; q < N; q++) {
+      const e = ((k - 7 + q / (N - 1) - 0.5) * speed * Math.PI) / 180, tip = [g[0] - away * L * Math.cos(e) * Math.sin((out * Math.PI) / 180), g[1] - L * Math.sin(e)], dx = tip[0] - g[0], dy = tip[1] - g[1], x0 = Math.min(g[0], tip[0]) - 14, x1 = Math.max(g[0], tip[0]) + 14;
+      for (let y = Math.max(0, Math.min(g[1], tip[1]) - 18 | 0); y < Math.min(H, Math.max(g[1], tip[1]) + 18); y++) for (let x = Math.max(0, x0 | 0); x < Math.min(W, x1); x++) {
+        const u = Math.max(0, Math.min(1, ((x - g[0]) * dx + (y - g[1]) * dy) / (dx * dx + dy * dy))); if (Math.hypot(x - g[0] - u * dx, y - g[1] - u * dy) < 1.8 || Math.hypot(x - tip[0], (y - tip[1]) / 1.5) < 10) lit[y * W + x] += 1 / N;
+      }
+    }
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < W * H; i++) { const x = i % W, y = (i / W) | 0, legs = Math.abs(x - hands[0] - away * 90) < 45, v = (legs ? 95 : y > 390 ? 80 : 16) * (1 - lit[i]) + 150 * lit[i] + (rnd() - 0.5) * 6; data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = v; data[i * 4 + 3] = 255; }
+    return { img: { data, width: W, height: H }, hands };
+  });
+};
+test('a club smeared by a slow shutter is followed to its head, so further outside always reads further outside', () => {
+  for (const away of [-1, 1]) {
+    const read = [23, 31, 43].map((out) => { const p = shaftAtP2(findShafts(smeared({ out, away }), { away })); assert.ok(p, `${out}° found`); assert.equal(p.side, -1); return insideAngle(p.length); });
+    [23, 31, 43].forEach((out, k) => assert.ok(Math.abs(read[k] - out) < 7, `${out}° read ${read[k].toFixed(0)}`)); assert.ok(read[0] < read[1] && read[1] < read[2], read.join());
+  }
+});
+test('a club cut off by the side of the picture can be called a miss, but never good', () => {
+  assert.equal(get(swing({}, { shaft: { i: 1, inches: -10, cut: true } }), 'd-p2club'), undefined);
+  assert.equal(get(swing({}, { shaft: { i: 1, inches: -28, cut: true } }), 'd-p2club').status, 'issue');
+});
+test('two swings that say the same clock time are never judged differently', () => {
+  const c = checkById['d-p2club'], seen = new Map();
+  for (let a = -89; a < 89; a += 0.5) { const t = clock(a), good = E.judge(a, c.range, c.margin).status === 'good'; if (!seen.has(t)) seen.set(t, good); assert.equal(seen.get(t), good, `${t} at ${a}`); }
+  assert.deepEqual([...seen].filter(([, good]) => good).map(([t]) => t), ['2:00', '2:30', '3:00', '3:30']);
+  const near = get(swing({}, { shaft: { i: 1, inches: -10 } }), 'd-p2club'); assert.deepEqual([near.status, near.quiet], ['good', true], 'an old find with no ends to draw stays off the list');
+});
 test('one stray line in a single frame isn’t a club', () => {
   for (const inside of [34, -50]) { const f = drawn({ inside: 0 }), one = drawn({ inside }); f[4] = one[4]; assert.equal(shaftAtP2(findShafts(f)), null); }
 });
@@ -142,12 +174,26 @@ test('misses past the top three are listed, never dropped or repeated', () => {
   assert.equal(s.priorities.length, 3); assert.equal(rest.length, 3, 'one per fault: over the top is listed once');
   assert.equal(new Set([...s.priorities, ...rest]).size, 6); assert.ok([...s.priorities, ...rest].includes('d-takehands'));
 });
+test('the club line starts at the grip, not the wrist, for a mark and for a shaft that was seen, with either hand', () => {
+  // Measured on a real takeaway: the hands on the grip are about 3.5 in on from the wrist the tracker marks.
+  for (const hand of ['right', 'left']) {
+    const R = E.roles(hand), s = hand === 'left' ? -1 : 1, per = 0.01, p = Array.from({ length: 19 }, () => [0.3, 0.5, 0.9]); p[R.LWr] = [0.3, 0.5, 0.2]; p[R.TWr] = [0.3, 0.5, 0.9]; p[R.TEl] = [0.3 - s * 0.03, 0.42, 0.9];
+    const n = Math.hypot(0.03, 0.08), grip = [0.3 + (s * 0.03 * 0.035) / n, 0.5 + (0.08 * 0.035) / n], to = [0.3 + s * 0.15, 0.53];
+    const mine = E.clubFrom(p, { from: [0.3, 0.5], to, by: 'you' }, per, hand);
+    assert.ok(Math.hypot(mine.from[0] - grip[0], mine.from[1] - grip[1]) < 1e-9); assert.ok(Math.abs(mine.inches - (-15 + (0.03 * 3.5) / n)) < 1e-6, `${mine.inches}`);
+    const seen = E.clubFrom(p, { from: [0.3 + s * 0.055, 0.53], to, inches: -15 }, per, hand); // picked up 5 in out from the hands
+    assert.ok(Math.abs(seen.from[0] - grip[0]) < 0.001 && seen.from[1] === 0.53, 'carried back along the shaft'); assert.ok(Math.abs(seen.inches - mine.inches) < 0.1);
+    const off = { from: [0.3 + s * 0.12, 0.53], to: [0.3 + s * 0.35, 0.53], inches: -27 }, far = E.clubFrom(p, off, per, hand); assert.deepEqual([far.from, far.inches], [off.from, -27], 'the tracked hands were wrong: left as found');
+  }
+  assert.equal(E.clubFrom(null, { to: [0, 0], from: [0, 0] }, 0.01), null); assert.equal(E.clubFrom([], { none: true }, 0.01), null);
+});
 test('the club check: clock times, only shown when it’s clearly off, and not seen isn’t a reading', () => {
   assert.deepEqual([0, 15, 30, 44, -30, -76, -90].map(clock), ['3:00', '3:30', '4:00', '4:30', '2:00', '12:30', '12:00']);
   const c = checkById['d-p2club']; assert.equal(formatValue(c, 31), '4:00'); assert.equal(formatRange(c), '2:00 to 3:30');
   const out = get(swing({}, { shaft: { i: 1, inches: -31 } }), 'd-p2club'); assert.deepEqual([out.status, out.side, out.quiet], ['issue', 'low', undefined]);
   assert.equal(get(swing(), 'd-p2club'), undefined, 'never looked');
-  const bad = get(swing({}, { shaft: { i: 1, inches: 18 } }), 'd-p2club'), none = get(swing({}, { shaft: { none: true } }), 'd-p2club');
+  const bad = get(swing({}, { shaft: { i: 1, inches: 24 } }), 'd-p2club'), none = get(swing({}, { shaft: { none: true, i: 1 } }), 'd-p2club');
+  assert.equal(get(swing({}, { shaft: { none: true } }), 'd-p2club'), undefined, 'never picked out: no reading, and never counted as good');
   assert.equal(bad.status, 'issue'); assert.equal(bad.quiet, undefined);
   assert.ok(none.quiet && none.unseen);
   const sw = (r, k) => ({ id: `${k}`, date: k, view: 'dtl', results: [r] });

@@ -345,10 +345,18 @@ export const CHECKS = [
   },
   {
     // The one check that looks for the club itself. Taken inside or outside, the shaft shows as a long line from the hands.
-    id: 'd-p2club', view: 'dtl', position: 'takeaway', label: 'Club at P2', unit: 'clock', range: [-30, 15], margin: 12, when: 'miss', cap: 0.62, weight: 0.85, family: 'club-p2', source: 'guide', trial: true, joints: [HANDS],
-    value: (c) => (!c.shaft ? NaN : c.shaft.none ? 0 : insideAngle(c.shaft.inches, c.club)),
-    unseen: (c) => !!c.shaft?.none, marked: (c) => c.shaft?.by === 'you',
-    about: 'Where the club points when the shaft is level going back, known as P2. Picture a clock lying on the ground around you: the ball is at 12, and 3 is straight back along your toes. At 3 the club points at the camera and barely shows. At 4 it’s well inside, behind you. At 1 it’s well outside, out over the ball. SwingLab looks for the shaft in the video, and it can only see it once it’s clearly one or the other, so not being flagged doesn’t prove you’re on line. Check that the line sits on your club; if not, mark the clubhead yourself.',
+    id: 'd-p2club', view: 'dtl', position: 'takeaway', label: 'Club at P2', unit: 'clock', range: [-37.5, 22.4], margin: 12, when: 'miss', cap: 0.62, weight: 0.85, family: 'club-p2', source: 'guide', trial: true, joints: [HANDS],
+    // The target is 2:00 to 3:30. A reading is given to the nearest half hour, so the limits are where it stops saying 2:00 or 3:30:
+    // two swings that both say 2:00 always get the same answer. Seen just before and after level but not at it, the club was on line.
+    // Never seen at all, there's nothing to say: that isn't the same as good.
+    // Cut off by the side of the picture it points out at least this far: enough to call a miss, never enough to call it good.
+    value: (c) => {
+      if (!c.shaft || (c.shaft.none && !Number.isFinite(c.shaft.i))) return NaN;
+      if (c.shaft.none) return 0;
+      const v = insideAngle(c.clubInches(), c.club); return c.shaft.cut && v >= -37.5 && v <= 22.4 ? NaN : v;
+    },
+    unseen: (c) => !!c.shaft?.none, marked: (c) => c.shaft?.by === 'you' || !!c.shaft?.to, // seen or marked: always shown, good or not
+    about: 'Where the club points when the shaft is level going back, known as P2. Picture a clock lying on the ground around you: the ball is at 12, and 3 is straight back along your toes. At 3 the club points at the camera and barely shows. At 4 it’s well inside, behind you. At 1 it’s well outside, out over the ball. SwingLab looks for the shaft in the video, and it can only see it once it’s clearly one or the other. When it can’t pick the club out, or the club runs out of the picture, there’s no reading here. Check that the line sits on your club; if not, mark the clubhead yourself.',
     good: 'The club points back close to your toe line here.',
     low: 'The club is well outside at P2, out over the ball instead of pointing back along your toes. It gets there when your hands push out and your wrists hinge the club up before your chest turns. From here it’s easy to come down steep.',
     high: 'The club is too far inside at P2, wrapped behind you instead of pointing back along your toes. From here it usually has to be lifted and thrown over the top, or it gets stuck behind you.',

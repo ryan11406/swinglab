@@ -11,6 +11,8 @@ const deg = (r) => (r * 180) / Math.PI, rad = (d) => (d * Math.PI) / 180;
 
 /** How far a 7-iron's head sits from the hands, in inches: what a shaft seen fully side-on would measure. */
 export const REACH = { iron: 32, driver: 40 };
+/** Raise this when the finder changes, so saved swings are looked at again. */
+export const FINDER = 2;
 /** The crop to look at, in inches either side of the hands: [away from the ball, toward it, up, down]. */
 export const VIEWPORT = { back: 38, front: 44, up: 18, down: 18, perIn: 7 };
 
@@ -45,30 +47,62 @@ export function findShafts(frames, { perIn = VIEWPORT.perIn, away = -1, sides = 
     const p = c - a, q = c - b;
     return p * q > 0 ? Math.min(Math.abs(p), Math.abs(q)) : 0;
   };
+  // In low light the shutter stays open longer and the club smears into a fan, wider the further it is from the hands. So the line is
+  // also looked for that wide: `smear` is half the fan's angle, in degrees.
+  const smears = wide ? [0] : [0, 4, 8], blurred = (g, x, y, nx, ny, d) => {
+    const c = at(g, x, y), a = at(g, x + nx * d, y + ny * d), b = at(g, x - nx * d, y - ny * d); if (!(c === c && a === a && b === b)) return 0;
+    const p = c - a, q = c - b; return p * q > 0 ? Math.min(Math.abs(p), Math.abs(q)) : 0;
+  };
   const step = 0.3, from = wide ? 4 : 5, steep = wide ? 78 : 36, turn = wide ? 1.5 : 1, offs = wide ? [-4.5, 4.5, 0.3] : [-1.5, 6, 0.2];
   return frames.map((f, k) => {
     const g = gray[k], [hx, hy] = f.hands;
     let best = null;
-    for (const side1 of sides) for (let a = -steep; a <= steep; a += turn) {
+    for (const smear of smears) for (const side1 of sides) for (let a = -steep; a <= steep; a += smear ? 2 * turn : turn) {
       const dx = side1 * away * Math.cos(rad(a)), dy = -Math.sin(rad(a)), nx = -dy, ny = dx;
-      for (let off = offs[0]; off <= offs[1]; off += offs[2]) { // the grip sits a few inches from the wrists: below them near level
+      for (let off = offs[0]; off <= offs[1]; off += smear ? 2 * offs[2] : offs[2]) { // the grip sits a few inches from the wrists: below them near level
         const x0 = hx + (wide ? nx * off * perIn : 0), y0 = hy + (wide ? ny : 1) * off * perIn;
         let hit = 0, miss = 0, sum = 0, last = 0, first = 0;
         for (let r = from; r <= (first ? first + 32 : 13); r += step) {
           const x = x0 + dx * r * perIn, y = y0 + dy * r * perIn;
           if (x < side + 1 || x > W - side - 2 || y < side + 1 || y > H - side - 2) break;
-          const s = thin(g, x, y, nx, ny), was = thin(still, x, y, nx, ny), ok = s > 4 && s > was * 1.6 + 1.5;
+          const d = smear && r * perIn * Math.tan(rad(smear)) + 0.3 * perIn, s = smear ? blurred(g, x, y, nx, ny, d) : thin(g, x, y, nx, ny), was = smear ? blurred(still, x, y, nx, ny, d) : thin(still, x, y, nx, ny);
+          const ok = s > 4 && s > was * 1.6 + 1.5 && (!smear || Math.abs(at(g, x, y) - at(still, x, y)) > 5); // a smear has to be something that wasn't there before
           if (ok) { first ||= r; hit++; miss = 0; sum += Math.min(s, 30); last = r; } else if (first && ++miss * step > 3.5) break; // a gap this long ends it
         }
         if (last < first + (first < from + 1 ? 5 : 12)) continue; // starting away from the hands, it has to be long to count
         const span = (last - first) / step + 1, cover = hit / span, value = hit * cover * cover;
         // From the hands when the line reaches them. When it starts further out, the tracked hands were off: allow for the grip.
         const length = first < from + 1 ? last : last - first + 4;
-        if (cover > 0.6 && (!best || value > best.value)) best = { value, side: side1, angle: a, length, cover, strength: sum / hit, from: [x0 + dx * first * perIn, y0 + dy * first * perIn], to: [x0 + dx * last * perIn, y0 + dy * last * perIn] };
+        if (cover > 0.6 && (!best || value > best.value)) best = { value, side: side1, angle: a, length, cover, near: first < from + 1, strength: sum / hit, from: [x0 + dx * first * perIn, y0 + dy * first * perIn], to: [x0 + dx * last * perIn, y0 + dy * last * perIn] };
       }
     }
-    return best && best.length >= 10 && best.strength >= 5.5 ? best : null;
+    best = best && best.length >= 10 && best.strength >= 5.5 ? best : null;
+    return best && !wide && best.side < 0 ? toHead(best, { g, still, at, perIn, away }) : best;
   });
+}
+
+/**
+ * Follows a club that's outside on to its head. Out there nothing but the club moves, so anything that wasn't there before belongs to it,
+ * however smeared. Without this the line stops where the shaft fades, and the club reads less outside than it is. The end becomes the
+ * middle of the head. Inside, the legs are in the way, so there it's left as it was found.
+ */
+function toHead(s, { g, still, at, perIn, away }) {
+  const [x0, y0] = s.from, seen = [], reach = Math.hypot(s.to[0] - x0, s.to[1] - y0) / perIn, start = s.length - reach; // inches from the hands to where it was first seen
+  const dx = (s.to[0] - x0) / (reach * perIn), dy = (s.to[1] - y0) / (reach * perIn); let gap = 0;
+  for (let r = 1; r + start < 38; r += 0.4) {
+    let sum = 0, mid = 0, n = 0; const wide = (r + start) * Math.tan(rad(10)) + 1.2;
+    for (let d = -wide; d <= wide; d += 0.3) {
+      const x = x0 + (dx * r - dy * d) * perIn, y = y0 + (dy * r + dx * d) * perIn, v = Math.abs(at(g, x, y) - at(still, x, y)); n++;
+      if (v > 9) { sum += v; mid += v * d; }
+    }
+    if (sum > 9 * 0.12 * n + 12) { seen.push([r, mid / sum]); gap = 0; } else if ((gap += 0.4) > 2) break;
+  }
+  if (seen.length < 5) return s;
+  const last = seen[seen.length - 1][0], r = Math.max(reach, last - 2.4); // back from the head's far edge to its middle
+  if (r <= reach + 0.5) return s;
+  // Its middle, from the outer part, where the angle is clearest.
+  const tail = seen.filter((q) => q[0] > last * 0.55), off = tail.reduce((a, q) => a + q[1] / q[0], 0) / tail.length, to = [x0 + (dx - dy * off) * r * perIn, y0 + (dy + dx * off) * r * perIn];
+  return { ...s, to, length: start + r, angle: deg(Math.atan2(y0 - to[1], Math.abs(to[0] - x0))) };
 }
 
 /**

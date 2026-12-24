@@ -9,14 +9,15 @@ import * as S from './store.js';
 import * as T from './trends.js';
 import { drillSVG } from './drawings.js';
 import { findStick } from './stickfind.js';
+import { FINDER } from './clubfind.js';
 import { swingStory, swingNarrative } from './story.js';
 import { spark, swingDots, dayPlot, statusOf } from './charts.js';
 import { ghostAt, stripPlace, stripFrame } from './ghost.js';
 import { spokenCall, SetupWatcher, TOPICS, drillResult, drillStep, framing, phoneTilt, FramingHelp } from './coach.js';
 
-const VERSION = '2.0.1';
+const VERSION = '2.0.2';
 // The version that last changed what's measured or its targets. Saved swings are only measured again when this moves on.
-const MEASURES = '2.0.1';
+const MEASURES = '2.0.2';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -180,7 +181,7 @@ async function removeSwing(s, track, blob) {
 /** What each kind of line means, for whatever is drawn on this frame. */
 function keyFor({ s, i, layers, guide, model, shown, path, pathPick, on, ghost }) {
   const keys = [], back = i > s.pos.address + 1, down = i > s.pos.top;
-  if (ghost) keys.push(`<b>White shape</b>: ${ghost.long}, at the same point in the swing, made your size with the feet lined up at setup.`);
+  if (ghost) keys.push(`<b style="color:${COLOR.ghost}">Yellow body</b>: ${ghost.long}, at the same point in the swing, made your size with the feet lined up at setup. <b style="color:${COLOR.sky}">Blue body</b>: you.`);
   if (guide?.club) keys.push(`<b style="color:#c49bff">Purple club</b>: a textbook ${s.club === 'driver' ? 'driver' : 'mid iron'}, held by the model’s hands (the dashed purple ring), grip at the ring and clubhead at the far end.${guide.note ? ` ${E.POSITION_NAMES[guide.position]}: ${guide.note}.` : ''} SwingLab can’t see your real club.`);
   if (guide?.zone) keys.push(`<b style="color:#8cc8ff">Blue wedge</b>: the plane zone, also called the slot. The top edge runs from the ball through your trail shoulder. The bottom edge follows your shaft line at setup, kept 9° to 12° below the top.${guide.ball ? ` Purple dot: ${guide.seen ? 'the ball' : 'about where the ball is'}.` : ''}`);
   if ((layers.club || (path && i > s.pos.backswing)) && model) { const t = model.timeOf(i); if (t > 0.02 && t <= TRUE_TIMES.follow) keys.push(`<b style="color:#c49bff">Purple band</b>: a model swing’s hand path, started from your hands at address and scaled to your size and posture, going back or coming down. <b style="color:#c49bff">Dashed purple ring</b>: where the model’s hands are at this point${t > TRUE_TIMES.top ? '' : ' in the backswing'}. Compare it with where your hands are.${t > TRUE_TIMES.top && s.view !== 'face' ? ' <b style="color:#5fe3d2">Teal band</b>: a good way down from your own top, wherever it is. Your real path, the solid teal line, should run between its edges.' : ''}`); }
@@ -189,7 +190,7 @@ function keyFor({ s, i, layers, guide, model, shown, path, pathPick, on, ghost }
   if (on('d-takehands')) keys.push('<b>Hands line</b>: from where your hands started to where they are on this frame. The number is the farthest out they get; tap the check to go to that frame.');
   if (on('d-slot')) keys.push('<b>Slot lines</b>: the two edges of the slot, from the ball up. The short line is how far your hands are from its middle.');
   if (on('d-chesthands')) keys.push('<b>White line</b>: up the middle of your chest, which from behind is your spine line. With your hands chest high coming down, they should still be behind it.');
-  if (on('d-p2club')) keys.push(`<b>Club line</b>: ${s.shaft?.by === 'you' ? 'from your hands to where you marked the clubhead' : 'where SwingLab sees your shaft. If it isn’t on your club, mark the clubhead'}.`);
+  if (on('d-p2club')) keys.push(`<b>Club line</b>: ${s.shaft?.by === 'you' ? 'from the middle of your grip to where you marked the clubhead' : 'where SwingLab sees your shaft. If it isn’t on your club, mark the clubhead'}.`);
   if (on('d-takelift') || on('f-takelift')) keys.push('<b style="color:#c49bff">Purple dashed line</b>: the height your hands started from. They should go back with your turn before they climb.');
   if (layers.lines) keys.push(`<b style="color:#ff8fc7">Pink line</b>: where your hips were at address. <b>White line</b>: your spine${s.view !== 'face' && i !== s.pos.address ? ', dashed at address and solid now' : ''}.`);
   if (shown.length) keys.push(`In their result color: ${shown.map(({ r, c }) => `<b class="t-${stOf(r)}">${c.label}</b> (${STATUS[stOf(r)].toLowerCase()})`).join(', ')}.`);
@@ -964,7 +965,7 @@ const SCREENS = {
       ${feelRow(swings[0].feel || '', 'What were you feeling?')}
       ${due ? `<div class="card"><h3>${due} swings aren’t backed up</h3><p class="mute small">Deleting the SwingLab icon would delete them. Keep a copy in Files or iCloud Drive.</p><div class="stack"><button class="second" id="save">Save a backup</button></div></div>` : ''}
       ${miss.length ? `<h2>Missed most</h2><p class="mute small">A dot for each swing, in order. The green band is the target. Tap a dot to see that swing.</p>${miss.map(missCard).join('')}<button class="second" style="margin-top:14px" data-go="focus" data-arg='${JSON.stringify({ club })}'>Drills for your biggest misses</button>` : '<h2>Nothing stood out</h2><p class="mute">No swing had a confident reading outside its target.</p>'}
-      <h2>Every swing at</h2><div class="scroller" id="where">${E.POSITIONS.map((p) => `<button data-v="${p}">${E.POSITION_NAMES[p]}</button>`).join('')}</div><div class="wall" id="wall"></div>
+      <h2>Every swing at</h2><div class="scroller" id="where">${E.POSITIONS.map((p) => `<button data-v="${p}">${E.POSITION_NAMES[p]}</button>`).join('')}</div><p class="mute small" id="again" role="status"></p><div class="wall" id="wall"></div>
       ${sum.tempo ? `<h2>Tempo</h2><p><span class="num big2">${sum.tempo.median.toFixed(1)}</span> to 1 <span class="mute">typical${Number.isFinite(sum.tempo.spread) ? `, varies by ${sum.tempo.spread.toFixed(1)}` : ''}</span></p>` : ''}
       <div class="setlist" style="margin-top:28px">
         ${views.includes('dtl') ? `<button class="setrow" data-go="stick" data-arg='${JSON.stringify({ id: swings.find((q) => q.view === 'dtl').id, all: true })}'><span>${swings.some((q) => q.stick) ? 'Check the alignment stick' : 'Mark your alignment stick'}<small>${swings.some((q) => q.stick && !q.stick.auto) ? 'Marked for this session' : swings.some((q) => q.stick) ? 'Found automatically. Check it’s in the right place' : 'None was found, so alignment isn’t judged. Mark it once for every swing'}</small></span></button>` : ''}
@@ -979,6 +980,19 @@ const SCREENS = {
     };
     $$('#where button').forEach((b) => b.addEventListener('click', () => { where = b.dataset.v; here.arg = { batch, at: where }; wall(); }));
     wall(); { const b = $('#where [aria-pressed="true"]'), w = $('#where'); w.scrollLeft = b.offsetLeft - w.clientWidth / 2 + b.clientWidth / 2; }
+    // Swings saved before the club finder last changed: look again, one at a time, so every swing here is judged the same way.
+    (async () => {
+      const old = swings.filter((q) => q.view === 'dtl' && needsShaft(q)), has = new Set(old.length ? await S.videoKeys() : []), todo = old.filter((q) => has.has(q.videoId || q.id)); let changed = false;
+      for (const [n, q] of todo.entries()) {
+        if (!live()) return; $('#again').textContent = `Looking for the club again: ${n + 1} of ${todo.length}`;
+        try {
+          const [track, blob] = await Promise.all([S.getTrack(q.id), S.videoFor(q)]); if (!track || !blob || !live()) continue;
+          const got = await lookForClub(q, track, blob, live); if (!live()) return; const now = got && await S.getSwing(q.id); if (!now || !needsShaft(now)) continue;
+          applyFound(now, track, got); await S.saveSwing(now, null, null); Object.assign(q, now); changed = true; if (live()) wall();
+        } catch { /* leave this one as it was */ }
+      }
+      if (live() && todo.length) { if (changed) go('session', { batch, at: where }, { keep: false, y: scrollY }); else $('#again').textContent = ''; }
+    })();
     wirePlots(live); wireBackup($('#save')); wireWarm(swings.map((q) => q.id)); wireFeel(swings.map((q) => q.id), null, 'feel');
   },
 
@@ -1137,7 +1151,7 @@ const SCREENS = {
     const row = (r, where) => {
       const c = checkFor(r.id, club), low = r.level === 'low', st = low ? 'unsure' : r.status, open = opened === r.id, way = direction(c, r.value), off = r.status !== 'good' && !low;
       return `<li data-row="${r.id}" class="${isPicked(r.id) ? 'on' : ''}"><button class="fault" data-pick="${r.id}" aria-expanded="${open}">${mark(st)}<strong>${c.label}</strong>${reading(c, r)}${gauge(c, r)}<small>${r.id === focusId() ? '<b>Your focus.</b> ' : ''}${rough(r)}${where ? `${E.POSITION_NAMES[c.position]}, target` : 'Target'} ${formatRange(c)}</small></button>
-        ${open ? `<div class="open"><p>${low ? unsureText(c, s) : verdict(c, r)}</p>${way && !low ? `<p class="mute small">That’s ${formatValue(c, r.value).replace(/^[+−]/, '')} ${way}.</p>` : ''}<div class="acts"><button data-check="${r.id}">${off ? 'How to fix it' : 'About this check'}</button>${off && !s.tour ? `<button data-go="drill" data-arg='${JSON.stringify({ id: r.id, side: r.side, club })}'>Practice it</button>` : ''}<button data-keep="${r.id}" aria-pressed="${kept.has(r.id)}">${kept.has(r.id) ? 'Kept on' : 'Keep it drawn'}</button>${r.id === 'd-p2club' ? '<button data-mark>Wrong? Mark the clubhead</button>' : ''}</div></div>` : ''}</li>`;
+        ${open ? `<div class="open"><p>${low ? unsureText(c, s) : verdict(c, r)}</p>${way && !low ? `<p class="mute small">That’s ${formatValue(c, r.value).replace(/^[+−]/, '')} ${way}.</p>` : ''}<div class="acts"><button data-check="${r.id}">${off ? 'How to fix it' : 'About this check'}</button>${off && !s.tour ? `<button data-go="drill" data-arg='${JSON.stringify({ id: r.id, side: r.side, club })}'>Practice it</button>` : ''}<button data-keep="${r.id}" aria-pressed="${kept.has(r.id)}">${kept.has(r.id) ? 'Kept on' : 'Keep it drawn'}</button>${r.id === 'd-p2club' ? `<button data-mark>${s.shaft?.by === 'you' ? 'Mark it again' : 'Wrong? Mark the clubhead'}</button>${s.shaft?.by === 'you' ? `<button data-auto>${blob ? 'Find it automatically' : 'Remove your mark'}</button>` : ''}` : ''}</div></div>` : ''}</li>`;
     };
     const list = (rs, where) => `<ul class="faults">${rs.map((r) => row(r, where)).join('')}</ul>`;
     const PANES = {
@@ -1154,7 +1168,7 @@ const SCREENS = {
       here() {
         const rs = E.shown(s, focusId()).filter((r) => r.position === pos);
         return `${s.tour ? tourNote(s) : ''}${rs.length ? list(rs, false) : '<p class="lede">The joints needed here weren’t clear enough to measure.</p>'}${s.corrected[pos] ? '<p class="mute small" style="margin-top:12px">You set this position by hand.</p>' : ''}
-          ${pos === 'takeaway' && s.view === 'dtl' && !rs.some((r) => r.id === 'd-p2club') ? '<button class="text" data-mark>Club not flagged? Mark the clubhead</button>' : ''}`;
+          ${pos === 'takeaway' && s.view === 'dtl' && !rs.some((r) => r.id === 'd-p2club') ? `<div class="card"><h3>Club at P2</h3><p class="mute small">${s.shaft?.none && Number.isFinite(s.shaft.i) ? 'It looks on line: the club points at the camera here, so there’s nothing to measure.' : s.shaft?.cut ? 'The club runs out of the side of the picture here, so it can’t be judged. Film from a little further back.' : 'The club couldn’t be picked out on this swing, so it isn’t judged.'}</p><div class="stack"><button class="second" data-mark>Mark the clubhead</button></div></div>` : ''}`;
       },
       summary() {
         const t = s.tempo, notes = s.problems, slow = s.timing.slow > 1;
@@ -1184,9 +1198,10 @@ const SCREENS = {
     $('#chips').addEventListener('click', (e) => { const b = e.target.closest('[data-off]'); if (!b) return; kept.delete(b.dataset.off); if (solo === b.dataset.off) solo = null; manual.set(b.dataset.off, false); chips(); pane(); paint(); });
     $('#pages').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (!b) return; tab = b.dataset.tab; if (tab === 'here') { solo = null; opened = null; } pane(); paint(); remember(); });
     $('#pane').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-pick],[data-keep],[data-versus],[data-mark]'); if (!b) return;
+      const b = e.target.closest('[data-pick],[data-keep],[data-versus],[data-mark],[data-auto]'); if (!b) return;
       if (b.dataset.versus) return versus(b.dataset.versus);
       if (b.dataset.mark !== undefined) return askClub();
+      if (b.dataset.auto !== undefined) return autoClub(b);
       const k = b.dataset.pick || b.dataset.keep;
       if (b.dataset.keep) { if (kept.has(k)) kept.delete(k); else { kept.add(k); toast('Drawn on the whole video. Tap × above to stop'); } chips(); pane(); paint(); return; }
       if (opened === k && isPicked(k)) { opened = null; if (solo === k) solo = null; manual.set(k, false); pane(); paint(); return; } // tap again to put it away
@@ -1204,10 +1219,40 @@ const SCREENS = {
       if (!live()) return;
       refilm(); if (solo && !res0(solo)) solo = null; pane(); if ((at === was && s.pos.takeaway !== was) || (at === wasHit && s.pos.impact !== wasHit)) frame(at === was ? s.pos.takeaway : s.pos.impact); else paint();
     }
+    // What a mark changes, so it can be put back.
+    const clubNow = () => Object.fromEntries(['shaft', 'pos', 'corrected', 'thumbs', 'thumbAt', 'results', 'statuses', 'priorities', 'tempo', 'detect', 'box'].map((k) => [k, s[k]]));
+    const settle1 = async () => {
+      try { await S.saveSwing(s, null, null); } catch { toast('That didn’t save. Try again.'); }
+      if (!live()) return; refilm(); if (solo && !res0(solo)) solo = null; if (opened && !res0(opened)) opened = null; if (pos === 'takeaway') frame(solo ? spotOf(checkById[solo]) : s.pos.takeaway); pane(); paint();
+    };
+    const undoClub = (was) => ({ text: 'Undo', run: async () => { if (!live()) return; Object.assign(s, was); await settle1(); toast('Put back how it was'); } });
+    /** Drops your mark and looks for the club in the video again. With no video left, it just drops the mark. */
+    async function autoClub(b) {
+      stop(); const was = clubNow(); b.disabled = true; if (blob) b.textContent = 'Looking for the club';
+      let found = null, thumb = null, next = null;
+      const guess = E.findPositions(track, s.view, s.hand)?.takeaway, start = (Number.isFinite(guess) && E.movePosition(s.pos, 'takeaway', guess, track.length)) || s.pos; // where the takeaway was before you marked it
+      try {
+        if (blob) {
+          const c = await M.openClip(blob);
+          try {
+            found = await M.findClub(c.video, track, start, { view: s.view, hand: s.hand, heightIn: s.heightIn, slow: s.timing?.slow || 1, club, stopped: () => !live() }); if (!live()) return;
+            next = E.atShaft(start, found, track.length); if (next.takeaway !== s.pos.takeaway) thumb = await M.still(c.video, track[next.takeaway].t);
+          } finally { c.close(); }
+        }
+      } catch { if (live()) { pane(); toast('The video couldn’t be read. Your mark is still there'); } return; }
+      if (!live()) return;
+      if (blob && !found) { pane(); return toast('You’re too small in the picture to pick out the club. Your mark is still there'); }
+      if (!next) next = start;
+      s.corrected = { ...s.corrected }; delete s.corrected.takeaway;
+      if (thumb) { s.thumbs = { ...s.thumbs, takeaway: thumb }; if (s.thumbAt) { s.thumbAt = { ...s.thumbAt }; delete s.thumbAt.takeaway; } }
+      else if (next.takeaway !== s.pos.takeaway) s.thumbAt = { ...s.thumbAt, takeaway: s.thumbAt?.takeaway ?? s.pos.takeaway }; // the picture belongs to the old frame
+      s.pos = next; s.shaft = found || { none: true, both: true, timed: true, v: FINDER }; Object.assign(s, remeasure(s, track)); s.box = E.swingBox(track, s.pos, s.width); await settle1(); if (!live()) return;
+      toast(!blob ? 'Your mark is gone' : found.to ? (res0('d-p2club') ? 'Found the club' : 'The club runs out of the picture, so it isn’t judged') : Number.isFinite(found.i) ? 'The club looks on line' : 'It couldn’t pick out the club, so it isn’t judged', undoClub(was));
+    }
     async function markClub(px, py) {
-      marking = false; $('#fix').innerHTML = ''; const h = E.bestOf(track[i].p[E.roles(s.hand).LWr], track[i].p[E.roles(s.hand).TWr]);
+      const was = clubNow(); marking = false; $('#fix').innerHTML = ''; const h = E.bestOf(track[i].p[E.roles(s.hand).LWr], track[i].p[E.roles(s.hand).TWr]);
       await setShaft({ i, from: [h[0], h[1]], to: [px, py], inches: ((h[0] - px) * (s.hand === 'left' ? -1 : 1)) / perIn, by: 'you' }, clip ? await M.still(clip.video, track[i].t).catch(() => null) : null);
-      if (live()) { if (res0('d-p2club')) show('d-p2club'); toast('Clubhead marked'); }
+      if (live()) { if (res0('d-p2club')) show('d-p2club'); toast('Clubhead marked', undoClub(was)); }
     }
 
     // ── Playing. It loops, stopping for a moment on the finish, until you pause it.
@@ -1959,8 +2004,8 @@ async function finishSwing(r, opts) {
   go('results', { id: swing.id, fresh: true }, { keep: false });
 }
 
-/** The club hasn't been looked for on both sides, or timed when it's on line, yet. Marks you made are kept. */
-const needsShaft = (s) => !s.shaft || (s.shaft.by !== 'you' && (!s.shaft.both || (s.shaft.none && !s.shaft.timed && s.view !== 'face')));
+/** The club hasn't been looked for yet, or not by the finder as it is now. Marks you made are kept. */
+const needsShaft = (s) => !s.shaft || (s.shaft.by !== 'you' && s.shaft.v !== FINDER);
 /** The same, or the ball or the moment it left hasn't been looked for. */
 const needsClub = (s) => needsShaft(s) || (s.view !== 'face' && (s.ball === undefined || (s.ball && s.hit === undefined)));
 /** Saves where the club was seen on a swing, moves the takeaway to where the shaft is level, and works out the numbers again. */
