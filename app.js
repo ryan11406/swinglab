@@ -15,7 +15,7 @@ import { spark, swingDots, dayPlot, statusOf } from './charts.js';
 import { ghostAt, stripPlace, stripFrame } from './ghost.js';
 import { spokenCall, SetupWatcher, TOPICS, drillResult, drillStep, framing, phoneTilt, FramingHelp } from './coach.js';
 
-const VERSION = '2.0.4';
+const VERSION = '2.0.5';
 // The version that last changed what's measured or its targets. Saved swings are only measured again when this moves on.
 const MEASURES = '2.0.4';
 const app = document.getElementById('app'), tabs = document.getElementById('tabs'), sheet = document.getElementById('sheet'), toastBox = document.getElementById('toast');
@@ -181,7 +181,7 @@ async function removeSwing(s, track, blob) {
 /** What each kind of line means, for whatever is drawn on this frame. */
 function keyFor({ s, i, layers, guide, model, shown, path, pathPick, on, ghost }) {
   const keys = [], back = i > s.pos.address + 1, down = i > s.pos.top;
-  if (ghost) keys.push(`<b style="color:${COLOR.ghost}">Yellow body</b>: ${ghost.long}, at the same point in the swing, made your size with the feet lined up at setup. <b style="color:${COLOR.sky}">Blue body</b>: you.`);
+  if (ghost) keys.push(`<b>White shape</b>: ${ghost.long}, at the same point in the swing, made your size with the feet lined up at setup.`);
   if (guide?.club) keys.push(`<b style="color:#c49bff">Purple club</b>: a textbook ${s.club === 'driver' ? 'driver' : 'mid iron'}, held by the model’s hands (the dashed purple ring), grip at the ring and clubhead at the far end.${guide.note ? ` ${E.POSITION_NAMES[guide.position]}: ${guide.note}.` : ''} SwingLab can’t see your real club.`);
   if (guide?.zone) keys.push(`<b style="color:#8cc8ff">Blue wedge</b>: the plane zone, also called the slot. The top edge runs from the ball through your trail shoulder. The bottom edge follows your shaft line at setup, kept 9° to 12° below the top.${guide.ball ? ` Purple dot: ${guide.seen ? 'the ball' : 'about where the ball is'}.` : ''}`);
   if ((layers.club || (path && i > s.pos.backswing)) && model) { const t = model.timeOf(i); if (t > 0.02 && t <= TRUE_TIMES.follow) keys.push(`<b style="color:#c49bff">Purple band</b>: a model swing’s hand path, started from your hands at address and scaled to your size and posture, going back or coming down. <b style="color:#c49bff">Dashed purple ring</b>: where the model’s hands are at this point${t > TRUE_TIMES.top ? '' : ' in the backswing'}. Compare it with where your hands are.${t > TRUE_TIMES.top && s.view !== 'face' ? ' <b style="color:#5fe3d2">Teal band</b>: a good way down from your own top, wherever it is. Your real path, the solid teal line, should run between its edges.' : ''}`); }
