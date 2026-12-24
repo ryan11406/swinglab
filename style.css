@@ -211,6 +211,6 @@ select { font: inherit; font-weight: 600; color: var(--chalk); background: var(-
 .outdoor .choice [aria-pressed="true"], .outdoor .scroller [aria-pressed="true"], .outdoor .strip.text-only [aria-current], .outdoor .tag, .outdoor .card .second, .outdoor .tbar i { color: #000; }
 .outdoor #tabs { background: #000; } .outdoor #sheet .panel { background: #0d1514; } .outdoor .small, .outdoor td small, .outdoor .setrow small, .outdoor .fault small { font-size: 16px; }
 .outdoor .main { min-height: 66px; font-size: 21px; } .outdoor .second { min-height: 62px; font-size: 18px; border: 2px solid var(--line); } .outdoor .shots button { min-height: 60px; font-size: 19px; border: 2px solid var(--line); } .outdoor .shots.mini button { min-height: 52px; font-size: 16px; }
-@media (max-width: 374px) { .outdoor .shots button { font-size: 17px; padding-inline: 4px; } }
+@media (max-width: 374px) { .outdoor .shots.mini button { font-size: 14px; padding-inline: 2px; } }
 .outdoor .setrow { min-height: 64px; } .outdoor .choice { border: 2px solid var(--line); } .outdoor .choice button { min-height: 52px; } .outdoor .toggles button { min-height: 52px; } .outdoor #tabs button { font-size: 14px; } .outdoor .last::after { background: linear-gradient(#0009, #0000 26%, #0000 46%, #000e 84%, #000); }
 .outdoor .cam .say { font-size: 28px; } .outdoor .cam .say small { font-size: 19px; } .outdoor .cam .lastshot { background: #000; border: 2px solid #fff; } .outdoor .readout canvas { opacity: 0.22; }
