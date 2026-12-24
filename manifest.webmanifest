@@ -1,6 +1,6 @@
 {
   "name": "SwingLab", "short_name": "SwingLab", "description": "Golf swing analysis that stays on your phone.",
   "start_url": "./", "scope": "./", "display": "standalone", "orientation": "portrait",
-  "background_color": "#10211f", "theme_color": "#10211f",
+  "background_color": "#0d1b19", "theme_color": "#0d1b19",
   "icons": [ { "src": "icon-180.png", "sizes": "180x180", "type": "image/png" }, { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" } ]
 }

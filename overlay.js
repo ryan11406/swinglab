@@ -8,7 +8,7 @@ export const COLOR = { chalk: '#f1f4ea', sky: '#8cc8ff', good: '#7fd69a', work: 
 
 /**
  * ctx is already scaled so that 1 unit is one picture height.
- * o: { frame, address, track, index, pos, view, hand, skeleton, angles, lines, focus: check, status }
+ * o: { frame, address, track, index, pos, view, hand, skeleton, angles, lines, focus: check, status, ghost: joints from ghostAt }
  */
 export function drawOverlay(ctx, o) {
   const { frame, view, hand } = o, R = roles(hand), p = frame.p, s = hand === 'left' ? -1 : 1, u = o.unit || 0.0035;
@@ -47,6 +47,15 @@ export function drawOverlay(ctx, o) {
   const plumb = (x, color, alpha = 0.9) => line([[x, 0.02], [x, 0.98]], color, 1.1, [4, 4], alpha);
   const A = o.address || frame;
 
+  if (o.ghost) {
+    // Another swing's body at the same moment, as one soft shape. Drawn in a single stroke, so where limbs cross it doesn't get denser.
+    const q = (k) => o.ghost[R[k]], w = Math.hypot(q('LSh')[0] - q('LHip')[0], q('LSh')[1] - q('LHip')[1]) * 0.2, on = (...ks) => ks.every((k) => q(k)?.[2] > 0.2);
+    const go = (...pts) => pts.forEach((v, i) => (i ? ctx.lineTo(v[0], v[1]) : ctx.moveTo(v[0], v[1])));
+    ctx.save(); ctx.globalAlpha = 0.42; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = w; ctx.beginPath();
+    for (const k of ['L', 'T']) { if (on(k + 'Sh', k + 'El', k + 'Wr')) go(q(k + 'Sh'), q(k + 'El'), q(k + 'Wr')); if (on(k + 'Hip', k + 'Kn', k + 'An')) go(q(k + 'Hip'), q(k + 'Kn'), q(k + 'An')); if (on(k + 'He', k + 'To')) go(q(k + 'He'), q(k + 'To')); }
+    const [a, b, c2, d2] = ['LSh', 'TSh', 'THip', 'LHip'].map(q), m1 = mid(a, b); const along = (p1, p2, f) => [p1[0] + (p2[0] - p1[0]) * f, p1[1] + (p2[1] - p1[1]) * f]; for (let n = 0; n <= 5; n++) go(along(a, b, n / 5), along(d2, c2, n / 5)); go(a, b); go(d2, c2);
+    const h = mid(q('LEar'), q('TEar')); go(m1, h); ctx.moveTo(h[0] + w * 0.35, h[1]); ctx.arc(h[0], h[1], w * 0.35, 0, 7); ctx.stroke(); ctx.restore();
+  }
   if (o.guide) {
     // Club guide: where a textbook club would be, drawn from your hands. Behind everything else.
     const g = o.guide, gold = COLOR.club;

@@ -337,6 +337,25 @@ export async function shrink(blob, track, { stopped = () => false } = {}) {
 }
 
 /**
+ * Makes a new video from a swing's frames, for sharing. order: which frame of the track to show for each picture of the new one, repeats
+ * included, so it can slow down and stop. paint(g, picture, i, w): draws one, where picture(g) draws the original at its own size, w pixels wide.
+ * Resolves to an MP4, or null when this phone can't make one.
+ */
+export async function makeClip(blob, track, order, { width, height, fps = 30, paint, step = () => {}, stopped = () => false }) {
+  const clip = await openClip(blob); let w = null;
+  try {
+    await readAhead(clip, blob); w = await ClipWriter.open({ width, height, fps }); if (!w) return null;
+    let last = -1, picture = null;
+    for (let k = 0; k < order.length; k++) {
+      if (stopped()) return null;
+      const i = order[k]; if (i !== last) { picture = await shot(clip.video, track[i].t); last = i; }
+      await w.add(k / fps, (g) => paint(g, picture, i, clip.width), width, height); step((k + 1) / order.length);
+    }
+    const out = await w.finish(); w = null; return out;
+  } finally { w?.stop(); clip.close(); }
+}
+
+/**
  * Looks for an alignment stick on the ground, down the line: close up around the feet, at three moments when the club is
  * somewhere different each time. Resolves to { stick: { a, b, h } in picture heights, or null when it isn't clear, horizon, and
  * candidates: every line it considered at setup, best first }. Null when you're too small in the picture.

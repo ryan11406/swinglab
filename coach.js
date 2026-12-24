@@ -94,7 +94,7 @@ export const clearMiss = (c, r) => r.status !== 'good' && r.level !== 'low' && r
  * told: ids the setup check already called on this swing. body: speak hip depth and posture too.
  * fresh: speak the newest checks too. They stay quiet until they've been checked against a tour player's swing.
  * mute: topics you've switched off. max: how many misses to say, biggest first. One per fault, and never the same words twice. id and side are the biggest's.
- * held: misses that were clear but kept quiet by one of those switches, so the screen can still show them.
+ * all: every miss said, as { id, text }. held: misses that were clear but kept quiet by one of those switches, so the screen can still show them.
  */
 export function spokenCall({ results, view, club = 'iron', stick = null }, { told = [], body = false, fresh = false, mute = [], max = 1 } = {}) {
   const held = [], quiet = { kind: 'quiet', held }, misses = [], swingPart = [];
@@ -116,7 +116,7 @@ export function spokenCall({ results, view, club = 'iron', stick = null }, { tol
   if (misses.length) {
     const said = [];
     for (const m of misses.sort((a, b) => b.score - a.score)) if (said.length < max && !said.some((q) => q.family === m.family || q.text === m.text)) said.push(m);
-    return { kind: 'miss', id: said[0].id, side: said[0].side, held, text: said.map((m) => m.text).join('. ') };
+    return { kind: 'miss', id: said[0].id, side: said[0].side, held, all: said.map(({ id, text }) => ({ id, text })), text: said.map((m) => m.text).join('. ') };
   }
   if (blocked) return quiet;
   // Nothing clearly missed. Only call it good if enough of the swing was seen, the downswing and impact included.

@@ -70,7 +70,7 @@ export function swingStory(swing) {
   const misses = sure.filter((r) => r.status !== 'good'), issues = misses.filter((r) => r.status === 'issue');
   const headline = !sure.length ? 'SwingLab couldn’t read this swing clearly enough to sum it up.'
     : !misses.length ? 'A clean swing by every check SwingLab could read.'
-    : issues.length >= 3 ? `${issues.length} clear faults and ${sure.length - misses.length} checks on target. Start with the one under Start here; the others often follow from it.`
+    : issues.length >= 3 ? `${issues.length} clear faults and ${sure.length - misses.length} checks on target. Start with the first one in your list; the others often follow from it.`
     : `Mostly sound: ${sure.length - misses.length} of ${sure.length} checks on target, with ${misses.length === 1 ? 'one thing' : `${misses.length} things`} to tidy up.`;
 
   let first = null;

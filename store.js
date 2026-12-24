@@ -46,10 +46,21 @@ export function unpackTrack({ joints, data }) {
 
 // Several swings cut from one clip share a single copy of the video, under swing.videoId.
 const videoKey = (swing) => swing.videoId || swing.id;
+// Every screen needs the list of swings, and reading it means copying all their key pictures out of the database each time. So
+// the list is kept once it's been read, and dropped whenever a swing changes, the app comes back from the background, or
+// the camera or an analysis needs the memory.
+let known = null, edits = 0;
+export const forget = () => { known = null; edits++; };
+globalThis.document?.addEventListener?.('visibilitychange', forget);
+const change = async (...args) => { forget(); try { return await run(...args); } finally { forget(); } };
 export async function saveSwing(swing, track, video) {
-  await run(['swings', 'tracks', 'videos'], 'readwrite', (s, t, v) => { s.put(swing, swing.id); if (track) t.put(packTrack(track), swing.id); if (video) v.put(video, videoKey(swing)); });
+  await change(['swings', 'tracks', 'videos'], 'readwrite', (s, t, v) => { s.put(swing, swing.id); if (track) t.put(packTrack(track), swing.id); if (video) v.put(video, videoKey(swing)); });
 }
-export const listSwings = async () => ((await run(['swings'], 'readonly', (s) => s.getAll())) || []).sort((a, b) => b.date - a.date);
+/** Every swing, newest first. Each is a copy, so changing one changes nothing until it's saved. */
+export async function listSwings() {
+  if (!known) { const mine = edits, all = ((await run(['swings'], 'readonly', (s) => s.getAll())) || []).sort((a, b) => b.date - a.date); if (mine !== edits) return all; known = all; }
+  return known.map((s) => ({ ...s }));
+}
 export const getSwing = (id) => run(['swings'], 'readonly', (s) => s.get(id));
 export const getTrack = async (id) => { const t = await run(['tracks'], 'readonly', (s) => s.get(id)); return t && t.data ? unpackTrack(t) : null; };
 export const getVideo = (key) => run(['videos'], 'readonly', (s) => s.get(key));
@@ -57,14 +68,14 @@ export const videoFor = (swing) => getVideo(videoKey(swing));
 export async function deleteSwing(id) {
   const all = await listSwings(), me = all.find((q) => q.id === id), key = me ? videoKey(me) : id;
   const shared = all.some((q) => q.id !== id && videoKey(q) === key);
-  await run(['swings', 'tracks', 'videos'], 'readwrite', (s, t, v) => { s.delete(id); t.delete(id); if (!shared) v.delete(key); });
+  await change(['swings', 'tracks', 'videos'], 'readwrite', (s, t, v) => { s.delete(id); t.delete(id); if (!shared) v.delete(key); });
 }
 
 /** Tags a shot 'good' or 'bad', or clears it with null. */
-export const tagSwing = (id, shot) => run(['swings'], 'readwrite', (s) => { const r = s.get(id); r.onsuccess = () => { if (r.result) s.put({ ...r.result, shot }, id); }; });
+export const tagSwing = (id, shot) => change(['swings'], 'readwrite', (s) => { const r = s.get(id); r.onsuccess = () => { if (r.result) s.put({ ...r.result, shot }, id); }; });
 
 /** Changes a few fields on saved swings, leaving the rest alone. */
-export const patchSwings = (ids, patch) => run(['swings'], 'readwrite', (s) => { for (const id of ids) { const r = s.get(id); r.onsuccess = () => { if (r.result) s.put({ ...r.result, ...patch }, id); }; } });
+export const patchSwings = (ids, patch) => change(['swings'], 'readwrite', (s) => { for (const id of ids) { const r = s.get(id); r.onsuccess = () => { if (r.result) s.put({ ...r.result, ...patch }, id); }; } });
 
 /** How many swings aren't in a backup yet, when that's enough to be worth a reminder. Otherwise 0. last: when you last saved one. */
 export function backupDue(swings, last = 0, now = Date.now()) {
