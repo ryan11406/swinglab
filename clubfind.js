@@ -125,8 +125,16 @@ export function shaftAtP2(found) {
  * How far inside the club points, in degrees from straight back along your toes; negative is outside. inches: how far the clubhead is from the
  * hands across the picture, positive away from the ball. A shaft of known length covers more of the picture the more it
  * turns, so the angle follows from how much of it shows.
+ * away: how far the phone is from the golfer, in inches. The head is a couple of feet nearer the phone than the hands, and the hands about a
+ * foot nearer than the legs that set the scale, so everything out there looks bigger than it is. Without this a club 30° outside, 10 ft away, reads about 45°.
  */
-export const insideAngle = (inches, club = 'iron') => deg(Math.asin(Math.max(-1, Math.min(1, inches / (REACH[club] || REACH.iron)))));
+export const HANDS_NEARER = 12;
+export function insideAngle(inches, club = 'iron', away = Infinity) {
+  const reach = REACH[club] || REACH.iron; if (!Number.isFinite(away)) return deg(Math.asin(Math.max(-1, Math.min(1, inches / reach))));
+  // The head is on the line of sight `k` across for each inch away, and on a circle of the club's length around the hands: where they meet.
+  const k = inches / away, d = (away - HANDS_NEARER) / reach;
+  return deg(Math.asin(Math.max(-1, Math.min(1, (k * d) / Math.hypot(1, k)))) - Math.atan(k));
+}
 /** The same thing as a clock face lying on the ground: the ball is 12, straight back along the toes is 3, behind you is 6. */
 export function clock(angle) {
   const half = Math.round((3 + angle / 30) * 2) / 2, h = Math.floor(half);

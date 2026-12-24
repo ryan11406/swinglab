@@ -656,7 +656,8 @@ export function makeContext(track, pos, { view, hand = 'right', heightIn = 70, w
     stick: ref, marked: Number.isFinite(stickAim(stick, { width, hand })),
   };
   const clubInches = () => clubFrom(track[shaft?.i]?.p, shaft, 1 / inch, hand)?.inches ?? shaft?.inches;
-  return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, clubInches, clubCut: clubCut(shaft, width, inch), along, handsAlong, handsOut, handsLeave, levelDown, pastSpine, pastBicep, aboveSlot, shaft, club, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
+  return { track, pos, R, sign, L, inch, view, width, at, pt, hip, chest, head, hands, clubInches, clubCut: clubCut(shaft, width, inch), phoneAway: Math.max(60, LENS * Math.max(1, width) * inch), // inches, from how big the golfer looks
+    along, handsAlong, handsOut, handsLeave, levelDown, pastSpine, pastBicep, aboveSlot, shaft, club, world, fromPlane, aim, turnFaceOn, tilt3D, leanFromVertical, jointAngle, wrap };
 }
 
 // How wrong the timing of a fast position can easily be: about one frame at 60 a second.
@@ -883,6 +884,8 @@ export function slotAngles(ball, handsAt, shoulder, sign) {
 export const gripOf = (p, R) => bestOf(...['L', 'T'].map((k) => { const w = p[R[k + 'Wr']], e = p[R[k + 'El']]; return [w[0] + (w[0] - e[0]) * 0.3, w[1] + (w[1] - e[1]) * 0.3, Math.min(w[2], e[2] + 0.2)]; }));
 /** How far past the tracked wrist the middle of the grip is, in inches. The tracker marks the wrist joint, not the hands on the club. */
 export const TO_GRIP = 3.5;
+/** How many times its own long side away a thing has to be to just fill the picture, for an iPhone's 1× lens shooting video. */
+export const LENS = 0.78;
 /** Whether a club that was found ends at the side of the picture, so the rest of it is out of sight and it's really further out than it
  * measures. width: the picture's, in picture heights. inch: inches to a picture height. The found end is the middle of the head, about 2.5 in short of its edge. */
 export const clubCut = (shaft, width, inch) => !!shaft?.to && shaft.by !== 'you' && Math.min(shaft.to[0], width - shaft.to[0]) * inch < 3.5;
